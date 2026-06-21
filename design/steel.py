@@ -5,7 +5,7 @@ design/steel.py - Steel design helpers
 Python wrapper for the SAP2000 `DesignSteel` API.
 """
 
-from typing import List, Optional, Union
+from typing import Callable, List, Optional, Union
 
 from .enums import SteelDesignCode, RatioType, ItemType, STEEL_CODE_NAMES, STEEL_CODE_FROM_NAME
 from .data_classes import SteelSummaryResult, VerifyPassedResult
@@ -57,6 +57,26 @@ def start_steel_design(model) -> int:
     """
     ret = model.DesignSteel.StartDesign()
     return com_ret(ret)
+
+
+def start_steel_design_with_heartbeat(
+    model,
+    *,
+    interval_seconds: float = 5.0,
+    heartbeat: Callable[[float], None] | None = None,
+) -> int:
+    """Run steel design while reporting elapsed time from a non-COM thread.
+
+    The heartbeat callback receives only elapsed seconds. It must not call
+    SAP2000 or touch COM objects.
+    """
+    from PySap2000.utils.long_task import run_with_heartbeat
+
+    return run_with_heartbeat(
+        lambda: start_steel_design(model),
+        interval_seconds=interval_seconds,
+        heartbeat=heartbeat,
+    )
 
 
 def delete_steel_results(model) -> int:

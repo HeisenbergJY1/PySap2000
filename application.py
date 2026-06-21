@@ -36,7 +36,7 @@ _logger = get_logger("application")
 T = TypeVar('T')
 
 # Minimum supported SAP2000 version
-MIN_SAP2000_VERSION = 20.0
+MIN_SAP2000_VERSION = 24.0
 
 
 class Application:
@@ -236,7 +236,7 @@ class Application:
         version_info = self._model.GetVersion()
         version = com_data(version_info, 0, default="")
         filename = self._model.GetModelFilename(False) or "Untitled"
-        print(f"Connected to SAP2000 v{version} | {filename}")
+        _logger.info(f"Connected to SAP2000 v{version} | {filename}")
 
         # Automatically place the log file next to the active model.
         model_path = self._model.GetModelFilepath()

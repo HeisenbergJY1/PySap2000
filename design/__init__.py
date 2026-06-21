@@ -66,6 +66,7 @@ from .steel import (
     get_steel_code,
     set_steel_code,
     start_steel_design,
+    start_steel_design_with_heartbeat,
     delete_steel_results,
     get_steel_results_available,
     get_steel_summary_results,
@@ -113,6 +114,20 @@ from .chinese_2010 import (
     set_chinese_2010_element_type,
     set_chinese_2010_mue_factors,
     set_chinese_2010_unbraced_ratios,
+)
+
+# ============================================================================
+# Steel - Chinese 2018
+# ============================================================================
+from .chinese_2018 import (
+    Chinese2018UnsupportedError,
+    PreferenceItem as Chinese2018PreferenceItem,
+    chinese_2018_wrapper_available,
+    get_chinese_2018_supported_settings,
+    get_chinese_2018_preference,
+    set_chinese_2018_preference,
+    get_chinese_2018_preferences,
+    set_chinese_2018_preferences,
 )
 
 # ============================================================================
@@ -214,7 +229,8 @@ __all__ = [
     "SteelDesignCode", "STEEL_CODE_NAMES", "STEEL_CODE_FROM_NAME",
     "SteelSummaryResult",
     "get_steel_code", "set_steel_code",
-    "start_steel_design", "delete_steel_results", "get_steel_results_available",
+    "start_steel_design", "start_steel_design_with_heartbeat",
+    "delete_steel_results", "get_steel_results_available",
     "get_steel_summary_results",
     "get_steel_design_group", "set_steel_design_group",
     "get_steel_design_section", "set_steel_design_section", "set_steel_auto_select_null",
@@ -232,6 +248,11 @@ __all__ = [
     "set_chinese_2010_seismic_grade", "set_chinese_2010_dc_ratio_limit",
     "set_chinese_2010_tall_building", "set_chinese_2010_element_type",
     "set_chinese_2010_mue_factors", "set_chinese_2010_unbraced_ratios",
+    # Steel - Chinese 2018
+    "Chinese2018UnsupportedError", "Chinese2018PreferenceItem",
+    "chinese_2018_wrapper_available", "get_chinese_2018_supported_settings",
+    "get_chinese_2018_preference", "set_chinese_2018_preference",
+    "get_chinese_2018_preferences", "set_chinese_2018_preferences",
     # === Concrete frame ===
     "ConcreteDesignCode", "CONCRETE_CODE_NAMES", "CONCRETE_CODE_FROM_NAME",
     "ConcreteBeamResult", "ConcreteColumnResult", "ConcreteJointResult",

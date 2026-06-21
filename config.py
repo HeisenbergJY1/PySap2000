@@ -106,7 +106,7 @@ class VisualizationConfig:
     
     # Export configuration
     default_format: str = "html"  # html, json, gltf
-    embed_viewer: bool = True
+    embed_visualization: bool = True
     
     def __post_init__(self):
         """Load values from environment variables."""

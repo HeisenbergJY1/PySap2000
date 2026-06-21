@@ -7,8 +7,9 @@ name = "pysap2000"
 dynamic = ["version"]
 description = "Python wrapper for SAP2000 via comtypes COM automation"
 readme = "README.md"
-license = {text = "MIT"}
-requires-python = ">=3.8"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
 authors = [
     {name = "JIANGYAO-AISA"}
 ]
@@ -20,13 +21,8 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Physics",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Operating System :: Microsoft :: Windows",
-    "License :: OSI Approved :: MIT License",
 ]
 
 dependencies = [
@@ -41,22 +37,43 @@ agent = [
 vis = [
     "plotly>=5.0",
     "numpy>=1.20",
+    "pyvista>=0.43",
+    "pyvistaqt>=0.11",
 ]
 converters = [
-    "dlubal>=2.0",
+    "dlubal.api>=2.0",
 ]
+all = [
+    "langchain>=0.1.0",
+    "langchain-community>=0.1.0",
+    "plotly>=5.0",
+    "numpy>=1.20",
+    "pyvista>=0.43",
+    "pyvistaqt>=0.11",
+    "dlubal.api>=2.0",
+]
+
+[dependency-groups]
 dev = [
     "pytest>=7.0",
     "pytest-ordering>=0.6",
+    "hypothesis>=6.82.0",
+    "build>=1.2.0",
+    "twine>=5.0.0",
 ]
-all = [
-    "pysap2000[agent,vis,converters,dev]",
+local-gui = [
+    "PySide6>=6.5.0",
+    "cryptography>=41.0.0",
+    "pyqtgraph>=0.13.0",
 ]
 
 [project.urls]
 Homepage = "https://github.com/JIANGYAO-AISA/PySap2000"
 Repository = "https://github.com/JIANGYAO-AISA/PySap2000"
 Issues = "https://github.com/JIANGYAO-AISA/PySap2000/issues"
+
+[tool.uv]
+default-groups = ["dev"]
 
 [tool.setuptools.dynamic]
 version = {attr = "PySap2000.__version__"}
@@ -81,20 +98,24 @@ packages = [
     "PySap2000.loads",
     "PySap2000.named_assigns",
     "PySap2000.point",
-    "PySap2000.report",
     "PySap2000.results",
     "PySap2000.section",
     "PySap2000.selection",
     "PySap2000.statistics",
     "PySap2000.structure_core",
     "PySap2000.utils",
+    "PySap2000.visualization",
+    "PySap2000.visualization.backends",
+    "PySap2000.visualization.rhino",
+    "PySap2000.visualization.web",
+    "PySap2000.visualization.web.assets",
 ]
 
 [tool.setuptools.package-dir]
 "PySap2000" = "."
 
 [tool.setuptools.package-data]
-"PySap2000" = ["py.typed"]
+"PySap2000" = ["py.typed", "visualization/web/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "tests_pure"]

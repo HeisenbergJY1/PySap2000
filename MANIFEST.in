@@ -1,6 +1,7 @@
 include LICENSE
 include README.md
 include pyproject.toml
+recursive-include visualization/web/assets *
 
 # Exclude non-package trees from sdist
 prune converters
@@ -14,7 +15,6 @@ prune tests
 prune tests_pure
 prune utils
 prune view
-prune visualization
 prune web_agent
 prune dluba,api
 

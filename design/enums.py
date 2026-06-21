@@ -64,6 +64,7 @@ class SteelDesignCode(IntEnum):
     ASCE_10_97 = 10
     BS5950_2000 = 11
     CHINESE_2010 = 12
+    CHINESE_2018 = 24
     CSA_S16_19 = 13
     CSA_S16_14 = 14
     CSA_S16_09 = 15
@@ -91,6 +92,7 @@ STEEL_CODE_NAMES = {
     SteelDesignCode.ASCE_10_97: "ASCE 10-97",
     SteelDesignCode.BS5950_2000: "BS5950 2000",
     SteelDesignCode.CHINESE_2010: "Chinese 2010",
+    SteelDesignCode.CHINESE_2018: "Chinese 2018",
     SteelDesignCode.CSA_S16_19: "CSA S16-19",
     SteelDesignCode.CSA_S16_14: "CSA S16-14",
     SteelDesignCode.CSA_S16_09: "CSA-S16-09",

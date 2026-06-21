@@ -89,16 +89,18 @@ def setup_logger(
     # Resolve format
     fmt = format_string or DEFAULT_FORMAT
 
-    # Console handler
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(log_level)
+    # Console handler. In windowed/frozen applications, sys.stdout can be None.
+    stream = sys.stdout or sys.stderr
+    if stream is not None:
+        console_handler = logging.StreamHandler(stream)
+        console_handler.setLevel(log_level)
 
-    if use_colors and sys.stdout.isatty():
-        console_handler.setFormatter(ColoredFormatter(fmt))
-    else:
-        console_handler.setFormatter(logging.Formatter(fmt))
+        if use_colors and hasattr(stream, "isatty") and stream.isatty():
+            console_handler.setFormatter(ColoredFormatter(fmt))
+        else:
+            console_handler.setFormatter(logging.Formatter(fmt))
 
-    logger.addHandler(console_handler)
+        logger.addHandler(console_handler)
 
     # Rotating file handler, when requested
     if log_file:

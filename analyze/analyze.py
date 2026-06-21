@@ -337,6 +337,16 @@ def modify_undeformed_geometry(
     )
 
 
+def restore_undeformed_geometry(model) -> int:
+    """
+    Restore the original undeformed model geometry.
+
+    This is a convenience wrapper around SAP2000
+    `Analyze.ModifyUnDeformedGeometry` with `Original=True`.
+    """
+    return modify_undeformed_geometry(model, "", 1.0, 0, True)
+
+
 def modify_undeformed_geometry_mode_shape(
     model,
     case_name: str,

@@ -121,6 +121,35 @@ class LoadCaseLoad:
 
 
 @dataclass
+class StaticNonlinearLoadApplication:
+    """
+    Load application control for `LoadCases.StaticNonlinear`.
+
+    The field names match the SAP2000 OAPI argument order:
+    `SetLoadApplication(Name, LoadControl, DispType, Displ, Monitor, DOF,
+    PointName, GDispl)`.
+    """
+    load_control: int = 1
+    disp_type: int = 1
+    displ: float = 0.0
+    monitor: int = 0
+    dof: int = 0
+    point_name: str = ""
+    gdispl: str = ""
+
+
+@dataclass
+class StaticNonlinearResultsSaved:
+    """
+    Result-save settings for `LoadCases.StaticNonlinear`.
+    """
+    save_multiple_steps: bool = False
+    min_saved_states: int = 0
+    max_saved_states: int = 0
+    positive_only: bool = False
+
+
+@dataclass
 class LoadCase:
     """
     Load case definition.
@@ -681,3 +710,238 @@ def set_static_linear_loads(
     return model.LoadCases.StaticLinear.SetLoads(
         name, num_loads, load_types, load_names, scale_factors
     )
+
+
+# =============================================================================
+# Nonlinear static case setting helpers
+# =============================================================================
+
+def _parse_load_case_loads(result) -> Tuple[List[LoadCaseLoad], int]:
+    num_loads = com_data(result, 0, 0)
+    load_types = com_data(result, 1) or []
+    load_names = com_data(result, 2) or []
+    scale_factors = com_data(result, 3) or []
+    ret = com_ret(result)
+
+    loads: List[LoadCaseLoad] = []
+    if ret == 0 and num_loads > 0:
+        for i in range(num_loads):
+            loads.append(
+                LoadCaseLoad(
+                    load_type=str(load_types[i]) if i < len(load_types) else "Load",
+                    load_name=str(load_names[i]) if i < len(load_names) else "",
+                    scale_factor=float(scale_factors[i]) if i < len(scale_factors) else 1.0,
+                )
+            )
+    return loads, ret
+
+
+def _set_load_case_loads(load_case_api, name: str, loads: List[LoadCaseLoad]) -> int:
+    if not loads:
+        return -1
+
+    return load_case_api.SetLoads(
+        name,
+        len(loads),
+        [load.load_type for load in loads],
+        [load.load_name for load in loads],
+        [load.scale_factor for load in loads],
+    )
+
+
+def get_static_nonlinear_initial_case(
+    model,
+    name: str,
+) -> Tuple[Optional[str], int]:
+    """
+    Get the initial case for a nonlinear static case.
+
+    Returns:
+        Tuple `(initial_case, return_code)`.
+    """
+    result = model.LoadCases.StaticNonlinear.GetInitialCase(name, "")
+    ret = com_ret(result)
+    initial_case = com_data(result, 0, "")
+    return (str(initial_case) if ret == 0 and initial_case else None, ret)
+
+
+def set_static_nonlinear_initial_case(model, name: str, initial_case: str) -> int:
+    """
+    Set the initial case for a nonlinear static case.
+    """
+    return model.LoadCases.StaticNonlinear.SetInitialCase(name, initial_case)
+
+
+def get_static_nonlinear_geometric_nonlinearity(
+    model,
+    name: str,
+) -> Tuple[int, int]:
+    """
+    Get the geometric nonlinearity option for a nonlinear static case.
+
+    SAP2000 uses `1` for P-Delta.
+    """
+    result = model.LoadCases.StaticNonlinear.GetGeometricNonlinearity(name, 0)
+    ret = com_ret(result)
+    return (int(com_data(result, 0, 0)), ret)
+
+
+def set_static_nonlinear_geometric_nonlinearity(model, name: str, nl_geom_type: int) -> int:
+    """
+    Set the geometric nonlinearity option for a nonlinear static case.
+    """
+    return model.LoadCases.StaticNonlinear.SetGeometricNonlinearity(name, int(nl_geom_type))
+
+
+def get_static_nonlinear_loads(
+    model,
+    name: str,
+) -> Tuple[List[LoadCaseLoad], int]:
+    """
+    Get load definitions for a nonlinear static case.
+    """
+    result = model.LoadCases.StaticNonlinear.GetLoads(name, 0, [], [], [])
+    return _parse_load_case_loads(result)
+
+
+def set_static_nonlinear_loads(
+    model,
+    name: str,
+    loads: List[LoadCaseLoad],
+) -> int:
+    """
+    Set load definitions for a nonlinear static case.
+    """
+    return _set_load_case_loads(model.LoadCases.StaticNonlinear, name, loads)
+
+
+def get_static_nonlinear_load_application(
+    model,
+    name: str,
+) -> Tuple[Optional[StaticNonlinearLoadApplication], int]:
+    """
+    Get load application control for a nonlinear static case.
+    """
+    result = model.LoadCases.StaticNonlinear.GetLoadApplication(
+        name, 0, 0, 0.0, 0, 0, "", ""
+    )
+    ret = com_ret(result)
+    if ret != 0:
+        return None, ret
+    return (
+        StaticNonlinearLoadApplication(
+            load_control=int(com_data(result, 0, 0)),
+            disp_type=int(com_data(result, 1, 0)),
+            displ=float(com_data(result, 2, 0.0)),
+            monitor=int(com_data(result, 3, 0)),
+            dof=int(com_data(result, 4, 0)),
+            point_name=str(com_data(result, 5, "")),
+            gdispl=str(com_data(result, 6, "")),
+        ),
+        ret,
+    )
+
+
+def set_static_nonlinear_load_application(
+    model,
+    name: str,
+    application: StaticNonlinearLoadApplication,
+) -> int:
+    """
+    Set load application control for a nonlinear static case.
+    """
+    return model.LoadCases.StaticNonlinear.SetLoadApplication(
+        name,
+        int(application.load_control),
+        int(application.disp_type),
+        float(application.displ),
+        int(application.monitor),
+        int(application.dof),
+        application.point_name,
+        application.gdispl,
+    )
+
+
+def get_static_nonlinear_modal_case(
+    model,
+    name: str,
+) -> Tuple[Optional[str], int]:
+    """
+    Get the modal case used by a nonlinear static case.
+    """
+    result = model.LoadCases.StaticNonlinear.GetModalCase(name, "")
+    ret = com_ret(result)
+    modal_case = com_data(result, 0, "")
+    return (str(modal_case) if ret == 0 and modal_case else None, ret)
+
+
+def set_static_nonlinear_modal_case(model, name: str, modal_case: str) -> int:
+    """
+    Set the modal case used by a nonlinear static case.
+    """
+    return model.LoadCases.StaticNonlinear.SetModalCase(name, modal_case)
+
+
+def get_static_nonlinear_results_saved(
+    model,
+    name: str,
+) -> Tuple[Optional[StaticNonlinearResultsSaved], int]:
+    """
+    Get result-save settings for a nonlinear static case.
+    """
+    result = model.LoadCases.StaticNonlinear.GetResultsSaved(name, False, 0, 0, False)
+    ret = com_ret(result)
+    if ret != 0:
+        return None, ret
+    return (
+        StaticNonlinearResultsSaved(
+            save_multiple_steps=bool(com_data(result, 0, False)),
+            min_saved_states=int(com_data(result, 1, 0)),
+            max_saved_states=int(com_data(result, 2, 0)),
+            positive_only=bool(com_data(result, 3, False)),
+        ),
+        ret,
+    )
+
+
+def set_static_nonlinear_results_saved(
+    model,
+    name: str,
+    results_saved: StaticNonlinearResultsSaved,
+) -> int:
+    """
+    Set result-save settings for a nonlinear static case.
+    """
+    return model.LoadCases.StaticNonlinear.SetResultsSaved(
+        name,
+        bool(results_saved.save_multiple_steps),
+        int(results_saved.min_saved_states),
+        int(results_saved.max_saved_states),
+        bool(results_saved.positive_only),
+    )
+
+
+# =============================================================================
+# Buckling case setting helpers
+# =============================================================================
+
+def get_buckling_loads(
+    model,
+    name: str,
+) -> Tuple[List[LoadCaseLoad], int]:
+    """
+    Get load definitions for a buckling case.
+    """
+    result = model.LoadCases.Buckling.GetLoads(name, 0, [], [], [])
+    return _parse_load_case_loads(result)
+
+
+def set_buckling_loads(
+    model,
+    name: str,
+    loads: List[LoadCaseLoad],
+) -> int:
+    """
+    Set load definitions for a buckling case.
+    """
+    return _set_load_case_loads(model.LoadCases.Buckling, name, loads)

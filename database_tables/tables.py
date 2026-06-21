@@ -17,9 +17,82 @@ API Reference:
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple, Dict, Any, Union
+from typing import List, Optional, Tuple, Dict, Any, Union, Sequence
 from PySap2000.com_helper import com_ret, com_data
 from enum import IntEnum
+
+
+def _clean_selected_names(values: Any) -> List[str]:
+    """Normalize SAP display-selection name lists."""
+    result: List[str] = []
+    for value in values or []:
+        text = str(value or "").strip()
+        if not text or text == "None":
+            continue
+        result.append(text)
+    return result
+
+
+def _raw_com_ret(result: Any) -> int:
+    if isinstance(result, (list, tuple)):
+        return result[-1] if result else -1
+    return int(result or 0)
+
+
+def _normalize_field_key_request(field_keys: Optional[Sequence[str]]) -> List[str]:
+    if not field_keys:
+        return []
+    normalized: List[str] = []
+    for value in field_keys:
+        text = str(value or "").strip()
+        if text:
+            normalized.append(text)
+    return normalized
+
+
+def _extract_table_array_payload(result: Any) -> Tuple[int, List[str], int, List[str]]:
+    if not isinstance(result, (list, tuple)):
+        return 0, [], 0, []
+
+    payload = list(result[:-1])
+    data_index: Optional[int] = None
+    for index in range(len(payload) - 1, -1, -1):
+        if isinstance(payload[index], (list, tuple)):
+            data_index = index
+            break
+    if data_index is None:
+        return 0, [], 0, []
+
+    num_records_index: Optional[int] = None
+    for index in range(data_index - 1, -1, -1):
+        if isinstance(payload[index], int):
+            num_records_index = index
+            break
+    if num_records_index is None:
+        return 0, [], 0, []
+
+    field_keys_index: Optional[int] = None
+    for index in range(num_records_index - 1, -1, -1):
+        if isinstance(payload[index], (list, tuple)):
+            field_keys_index = index
+            break
+    if field_keys_index is None:
+        return 0, [], 0, []
+
+    table_version = 0
+    for index in range(field_keys_index - 1, -1, -1):
+        if isinstance(payload[index], int):
+            table_version = int(payload[index])
+            break
+
+    field_keys = [str(value or "") for value in list(payload[field_keys_index]) or []]
+    num_records = int(payload[num_records_index] or 0)
+    data = [str(value or "") for value in list(payload[data_index]) or []]
+    return table_version, field_keys, num_records, data
+
+
+def _normalize_table_key_text(value: str) -> str:
+    return " ".join(str(value or "").strip().lower().split())
 
 
 class TableImportType(IntEnum):
@@ -350,6 +423,8 @@ class DatabaseTables:
         if not result.success:
             print(result.import_log)
     """
+    _available_tables_cache: Dict[int, List[TableInfo]] = {}
+    _resolved_table_key_cache: Dict[tuple[int, str], str] = {}
     
     # ==================== Table query ====================
     
@@ -370,6 +445,11 @@ class DatabaseTables:
                 print(f"{t.table_key}: empty={t.is_empty}, importable={t.is_importable}")
         """
         # API: GetAvailableTables(NumberTables, TableKey[], TableName[], ImportType[])
+        model_id = id(model)
+        cached_tables = DatabaseTables._available_tables_cache.get(model_id)
+        if cached_tables is not None:
+            return [TableInfo(**table.__dict__) for table in cached_tables]
+
         result = model.DatabaseTables.GetAvailableTables(0, [], [], [])
         
         ret = com_ret(result)
@@ -389,7 +469,76 @@ class DatabaseTables:
                 import_type=import_types[i] if i < len(import_types) else 0,
                 is_empty=False
             ))
+        DatabaseTables._available_tables_cache[model_id] = [TableInfo(**table.__dict__) for table in tables]
         return tables
+
+    @staticmethod
+    def clear_table_cache(model=None) -> None:
+        if model is None:
+            DatabaseTables._available_tables_cache.clear()
+            DatabaseTables._resolved_table_key_cache.clear()
+            return
+        model_id = id(model)
+        DatabaseTables._available_tables_cache.pop(model_id, None)
+        for cache_key in list(DatabaseTables._resolved_table_key_cache):
+            if cache_key[0] == model_id:
+                DatabaseTables._resolved_table_key_cache.pop(cache_key, None)
+
+    @staticmethod
+    def resolve_table_key(model, table_key: str) -> str:
+        requested_key = str(table_key or "").strip()
+        if not requested_key:
+            return ""
+
+        model_id = id(model)
+        cache_key = (model_id, requested_key)
+        cached = DatabaseTables._resolved_table_key_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        normalized_requested = _normalize_table_key_text(requested_key)
+        resolved_key = requested_key
+
+        try:
+            available_tables = DatabaseTables.get_available_tables(model)
+        except Exception:
+            available_tables = []
+        if available_tables:
+            exact_match = next(
+                (item.table_key for item in available_tables if item.table_key == requested_key),
+                "",
+            )
+            if exact_match:
+                resolved_key = exact_match
+            else:
+                normalized_matches = [
+                    item.table_key
+                    for item in available_tables
+                    if _normalize_table_key_text(item.table_key) == normalized_requested
+                ]
+                if len(normalized_matches) == 1:
+                    resolved_key = normalized_matches[0]
+                else:
+                    suffix_matches = [
+                        item.table_key
+                        for item in available_tables
+                        if _normalize_table_key_text(item.table_key).endswith(normalized_requested)
+                    ]
+                    if len(suffix_matches) == 1:
+                        resolved_key = suffix_matches[0]
+                    else:
+                        contains_matches = [
+                            item.table_key
+                            for item in available_tables
+                            if normalized_requested in _normalize_table_key_text(item.table_key)
+                        ]
+                        if len(contains_matches) == 1:
+                            resolved_key = contains_matches[0]
+                        else:
+                            resolved_key = ""
+
+        DatabaseTables._resolved_table_key_cache[cache_key] = resolved_key
+        return resolved_key
     
     @staticmethod
     def get_available_table_keys(model) -> List[str]:
@@ -556,33 +705,42 @@ class DatabaseTables:
                 for row in data.to_dict_list():
                     print(row)
         """
-        # If no field list is provided, use [""] to request all fields.
-        if field_keys is None or len(field_keys) == 0:
-            field_keys = [""]
-        
-        # API: GetTableForDisplayArray(TableKey, FieldKeyList[], GroupName,
-        #      TableVersion, FieldKeysIncluded[], NumberRecords, TableData[])
-        # Return layout: [input_field_keys, TableVersion, FieldKeysIncluded, NumberRecords, TableData, ret]
-        result = model.DatabaseTables.GetTableForDisplayArray(
-            table_key,
-            field_keys,
-            group_name,
-            0,      # TableVersion (output)
-            [],     # FieldKeysIncluded (output)
-            0,      # NumberRecords (output)
-            []      # TableData (output)
-        )
-        
-        ret = com_ret(result)
-        if ret != 0:
+        resolved_table_key = DatabaseTables.resolve_table_key(model, table_key)
+        if not resolved_table_key:
             return None
-        
+        normalized_field_keys = _normalize_field_key_request(field_keys)
+
+        call_variants = (
+            normalized_field_keys,
+            [""] if normalized_field_keys != [""] else [],
+        )
+
+        final_result = None
+        for requested_fields in call_variants:
+            result = model.DatabaseTables.GetTableForDisplayArray(
+                resolved_table_key,
+                requested_fields,
+                group_name,
+                0,      # TableVersion (output)
+                [],     # FieldKeysIncluded (output)
+                0,      # NumberRecords (output)
+                []      # TableData (output)
+            )
+            final_result = result
+            if _raw_com_ret(result) == 0:
+                break
+
+        ret = com_ret(final_result, context="tables.py:get_table_for_display()")
+        if ret != 0 or final_result is None:
+            return None
+
+        table_version, included_field_keys, num_records, data = _extract_table_array_payload(final_result)
         return TableData(
-            table_key=table_key,
-            table_version=com_data(result, index=1, default=0),
-            field_keys=list(com_data(result, index=2, default=[]) or []),
-            num_records=com_data(result, index=3, default=0),
-            data=list(com_data(result, index=4, default=[]) or [])
+            table_key=resolved_table_key,
+            table_version=table_version,
+            field_keys=included_field_keys,
+            num_records=num_records,
+            data=data,
         )
     
     @staticmethod
@@ -779,11 +937,9 @@ class DatabaseTables:
         Returns:
             `0` on success
         """
-        result = model.DatabaseTables.SetLoadPatternsSelectedForDisplay(
-            len(load_patterns),
-            load_patterns,
-            selected
-        )
+        if not selected:
+            return -1
+        result = model.DatabaseTables.SetLoadPatternsSelectedForDisplay(load_patterns or [])
         return com_ret(result)
     
     @staticmethod
@@ -803,11 +959,9 @@ class DatabaseTables:
         Returns:
             `0` on success
         """
-        result = model.DatabaseTables.SetLoadCasesSelectedForDisplay(
-            len(load_cases),
-            load_cases,
-            selected
-        )
+        if not selected:
+            return -1
+        result = model.DatabaseTables.SetLoadCasesSelectedForDisplay(load_cases or [])
         return com_ret(result)
     
     @staticmethod
@@ -827,11 +981,9 @@ class DatabaseTables:
         Returns:
             `0` on success
         """
-        result = model.DatabaseTables.SetLoadCombinationsSelectedForDisplay(
-            len(load_combos),
-            load_combos,
-            selected
-        )
+        if not selected:
+            return -1
+        result = model.DatabaseTables.SetLoadCombinationsSelectedForDisplay(load_combos or [])
         return com_ret(result)
     
     # ==================== Export ====================
@@ -1053,6 +1205,7 @@ class DatabaseTables:
             table_key,
             field_keys,
             group_name,
+            0,    # TableVersion (output)
             ""  # CSVString (output)
         )
         
@@ -1178,10 +1331,10 @@ class DatabaseTables:
             (load_patterns, ret) tuple
         """
         result = model.DatabaseTables.GetLoadPatternsSelectedForDisplay(0, [])
-        
+
         ret = com_ret(result)
         if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
+            return _clean_selected_names(com_data(result, index=1, default=[])), ret
         return [], -1
     
     @staticmethod
@@ -1196,10 +1349,10 @@ class DatabaseTables:
             (load_cases, ret) tuple
         """
         result = model.DatabaseTables.GetLoadCasesSelectedForDisplay(0, [])
-        
+
         ret = com_ret(result)
         if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
+            return _clean_selected_names(com_data(result, index=1, default=[])), ret
         return [], -1
     
     @staticmethod
@@ -1214,10 +1367,10 @@ class DatabaseTables:
             (load_combos, ret) tuple
         """
         result = model.DatabaseTables.GetLoadCombinationsSelectedForDisplay(0, [])
-        
+
         ret = com_ret(result)
         if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
+            return _clean_selected_names(com_data(result, index=1, default=[])), ret
         return [], -1
     
     # ==================== Named sets ====================

@@ -27,6 +27,7 @@ env/
 
 # Codex (review dist/install/temp artifacts)
 .codex_*/
+.codex/
 
 # OS
 Thumbs.db
@@ -35,6 +36,10 @@ Desktop.ini
 
 # Logs
 *.log
+build_log*.txt
+
+# Installer artifacts
+dist_installer/
 
 # SAP2000 temp files
 *.sdb
@@ -53,15 +58,21 @@ docs/
 steel_design/
 web_agent/
 langchain_agent/
-visualization/
 export_docs/
 view/
 converters/
 examples/
+report_gui/
 
 
 # Scripts (publish tooling, not for release)
 scripts/
+
+# License (entire module, not for release)
+license/
+
+# Dependencies
+requirements.txt
 
 # Distribution
 *.whl
@@ -71,6 +82,7 @@ scripts/
 .pytest_cache/
 htmlcov/
 .coverage
+tests_pure/
 
 # Web agent build artifacts
 web_agent/build/
@@ -82,3 +94,10 @@ CLAUDE.md
 EXPERT_REVIEW.md
 IMPROVEMENTS.md
 test_pysap2000.py
+
+# Local GUI/report artifacts
+Design_Report*.docx
+test_*report*.docx
+tmp_*
+demo_*.png
+test_images/

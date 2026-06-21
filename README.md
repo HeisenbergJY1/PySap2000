@@ -5,10 +5,12 @@ Python wrapper for SAP2000. It uses `comtypes` to call the COM API and exposes a
 ## Requirements
 
 - Windows (SAP2000 COM is Windows-only)
-- Python 3.7+
+- Python 3.12+
 - SAP2000 v20 or later (v24+ recommended)
 
 ## Installation
+
+Core package:
 
 ```bash
 pip install pysap2000
@@ -23,12 +25,47 @@ pip install pysap2000[agent]
 # Visualization extras
 pip install pysap2000[vis]
 
-# Development extras
-pip install pysap2000[dev]
-
 # Everything
 pip install pysap2000[all]
 ```
+
+## Development with uv
+
+This repository uses `uv` as the primary development workflow.
+
+Install Python 3.12 and create the project environment:
+
+```bash
+uv python install 3.12
+uv sync
+```
+
+Add local GUI dependencies used by the workstation-only tools:
+
+```bash
+uv sync --group local-gui
+```
+
+Useful commands:
+
+```bash
+# Import check
+uv run python -c "import PySap2000"
+
+# Pure Python tests
+uv run pytest tests_pure
+
+# Optional SAP2000 integration tests
+uv run pytest tests -m integration
+```
+
+Notes:
+
+- `uv sync` installs the project plus the default `dev` group.
+- `PySide6`, `cryptography`, and `pyqtgraph` are intentionally kept in the local-only `local-gui` group.
+- `requirements.txt` is no longer maintained. Export one only when needed via `uv export`.
+
+Report generation is moving into the sibling upper-layer application `PySapReporter`.
 
 ## Quick start
 
@@ -79,6 +116,22 @@ with Application() as app:
 | `statistics` | Steel usage statistics |
 
 ## More examples
+
+### Unified visualization
+
+```python
+from PySap2000 import Application
+from PySap2000.visualization import extract_scene, visualize
+
+with Application() as app:
+    scene = extract_scene(app.model)
+
+    # PyVista desktop display
+    visualize(scene, backend="pyvista", solid=True)
+
+    # Or pass the SAP model directly
+    visualize(app.model, backend="pyvista")
+```
 
 ### Restraints and loads
 

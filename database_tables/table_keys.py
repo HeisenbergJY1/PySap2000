@@ -47,6 +47,7 @@ class TABLE_KEYS:
     AREA_SECTION_ASSIGNMENTS = "Area Section Assignments"
     AREA_SECTION_PROPERTIES = "Area Section Properties"
     AREA_LOADS_UNIFORM = "Area Loads - Uniform"
+    AREA_LOADS_UNIFORM_TO_FRAME = "Area Loads - Uniform To Frame"
     AREA_LOADS_SURFACE_PRESSURE = "Area Loads - Surface Pressure"
     AREA_LOCAL_AXES = "Area Local Axes Assignments 1 - Typical"
     AREA_MODIFIERS = "Area Property Modifiers"
@@ -56,10 +57,15 @@ class TABLE_KEYS:
     CABLE_SECTION_ASSIGNMENTS = "Cable Section Assignments"
     
     # ==================== Materials ====================
-    MATERIAL_PROPERTIES_BASIC = "Material Properties - Basic Mechanical Properties"
-    MATERIAL_PROPERTIES_STEEL = "Material Properties 02 - Basic Data - Steel"
-    MATERIAL_PROPERTIES_CONCRETE = "Material Properties 03a - Basic Data - Concrete"
-    MATERIAL_PROPERTIES_REBAR = "Material Properties 03b - Basic Data - Rebar"
+    MATERIAL_PROPERTIES_GENERAL = "Material Properties 01 - General"
+    MATERIAL_PROPERTIES_BASIC = "Material Properties 02 - Basic Mechanical Properties"
+    MATERIAL_PROPERTIES_BASIC_LEGACY = "Material Properties - Basic Mechanical Properties"
+    MATERIAL_PROPERTIES_STEEL = "Material Properties 03a - Steel Data"
+    MATERIAL_PROPERTIES_STEEL_LEGACY = "Material Properties 02 - Basic Data - Steel"
+    MATERIAL_PROPERTIES_CONCRETE = "Material Properties 03b - Concrete Data"
+    MATERIAL_PROPERTIES_CONCRETE_LEGACY = "Material Properties 03a - Basic Data - Concrete"
+    MATERIAL_PROPERTIES_REBAR = "Material Properties 03e - Rebar Data"
+    MATERIAL_PROPERTIES_REBAR_LEGACY = "Material Properties 03b - Basic Data - Rebar"
     
     # ==================== Loads ====================
     LOAD_PATTERN_DEFINITIONS = "Load Pattern Definitions"
@@ -106,7 +112,8 @@ MODEL_DEFINITION_TABLES = [
     "Cable Section Assignments",
     
     # Materials
-    "Material Properties - Basic Mechanical Properties",
+    "Material Properties 01 - General",
+    "Material Properties 02 - Basic Mechanical Properties",
     
     # Sections
     "Frame Section Properties 01 - General",

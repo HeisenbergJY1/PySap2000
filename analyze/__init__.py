@@ -52,6 +52,7 @@ from .analyze import (
     get_solver_option,
     set_solver_option,
     modify_undeformed_geometry,
+    restore_undeformed_geometry,
     modify_undeformed_geometry_mode_shape,
     merge_analysis_results,
 )
@@ -84,6 +85,7 @@ __all__ = [
     "set_solver_option",
     # Geometry modification
     "modify_undeformed_geometry",
+    "restore_undeformed_geometry",
     "modify_undeformed_geometry_mode_shape",
     "merge_analysis_results",
 ]
@@ -117,7 +119,7 @@ ANALYZE_API_CATEGORIES = {
     },
     "geometry": {
         "description": "Geometry modification",
-        "functions": ["modify_undeformed_geometry", "modify_undeformed_geometry_mode_shape", "merge_analysis_results"],
+        "functions": ["modify_undeformed_geometry", "restore_undeformed_geometry", "modify_undeformed_geometry_mode_shape", "merge_analysis_results"],
         "api_path": "Analyze.ModifyUnDeformedGeometry/MergeAnalysisResults",
     },
 }
