@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """Unit tests for RIGIDSECTION handling in sap2ansys export."""
 
+import pytest as _pytest
+_pytest.importorskip('examples.sap2ansys', reason="Optional workstation example is not included in this checkout")
+
+
 
 class FakePointObj:
     def __init__(self):

@@ -11,6 +11,7 @@ build/
 
 # Virtual environments
 .venv/
+.venv39/
 venv/
 env/
 
@@ -61,7 +62,8 @@ langchain_agent/
 export_docs/
 view/
 converters/
-examples/
+examples/*
+!examples/extract_wgz_frame_force_envelopes.py
 report_gui/
 
 
@@ -80,9 +82,9 @@ requirements.txt
 
 # Testing
 .pytest_cache/
+.ruff_cache/
 htmlcov/
 .coverage
-tests_pure/
 
 # Web agent build artifacts
 web_agent/build/
@@ -101,3 +103,7 @@ test_*report*.docx
 tmp_*
 demo_*.png
 test_images/
+
+# Local project archives and dependency cache
+/_archive/
+/.uv-cache/

@@ -1,0 +1,39 @@
+name: Offline tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install library and test dependencies
+        run: python -m pip install -e . pytest pytest-ordering hypothesis openpyxl build tomli
+      - name: Run offline tests without SAP2000
+        run: python -m pytest -q
+      - name: Build source and wheel distributions
+        run: python -m build
+      - name: Validate a clean wheel installation
+        shell: pwsh
+        run: |
+          python -m venv .wheel-check
+          $wheel = (Get-ChildItem dist/*.whl | Select-Object -First 1).FullName
+          & ./.wheel-check/Scripts/python.exe -m pip install $wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = "$env:GITHUB_WORKSPACE/.wheel-check/Scripts/python.exe"
+          $check = "$env:GITHUB_WORKSPACE/.github/scripts/check_installed_wheel.py"
+          Set-Location $env:RUNNER_TEMP
+          & $python -I $check
+          exit $LASTEXITCODE

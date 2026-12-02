@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,7 @@ description = "Python wrapper for SAP2000 via comtypes COM automation"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.12"
+requires-python = ">=3.9,<3.10"
 authors = [
     {name = "JIANGYAO-AISA"}
 ]
@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Physics",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.9",
     "Operating System :: Microsoft :: Windows",
 ]
 
@@ -30,41 +30,29 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-agent = [
-    "langchain>=0.1.0",
-    "langchain-community>=0.1.0",
-]
 vis = [
-    "plotly>=5.0",
     "numpy>=1.20",
     "pyvista>=0.43",
     "pyvistaqt>=0.11",
-]
-converters = [
-    "dlubal.api>=2.0",
 ]
 all = [
-    "langchain>=0.1.0",
-    "langchain-community>=0.1.0",
-    "plotly>=5.0",
     "numpy>=1.20",
     "pyvista>=0.43",
     "pyvistaqt>=0.11",
-    "dlubal.api>=2.0",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=7.0",
+    "tomli>=2.0",
     "pytest-ordering>=0.6",
     "hypothesis>=6.82.0",
+    "openpyxl>=3.1",
     "build>=1.2.0",
     "twine>=5.0.0",
 ]
 local-gui = [
     "PySide6>=6.5.0",
-    "cryptography>=41.0.0",
-    "pyqtgraph>=0.13.0",
 ]
 
 [project.urls]
@@ -107,19 +95,21 @@ packages = [
     "PySap2000.visualization",
     "PySap2000.visualization.backends",
     "PySap2000.visualization.rhino",
-    "PySap2000.visualization.web",
-    "PySap2000.visualization.web.assets",
 ]
 
 [tool.setuptools.package-dir]
-"PySap2000" = "."
+"" = "src"
 
 [tool.setuptools.package-data]
-"PySap2000" = ["py.typed", "visualization/web/assets/*"]
+"PySap2000" = ["py.typed"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.pyc", "*.pyo", "**/__pycache__/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "tests_pure"]
+testpaths = ["tests_pure", "tests_unit"]
 markers = [
+    "smoke: Fast offline import, native contract and result parsing checks",
     "analyze: Analyze tests",
     "application: Application tests",
     "area: Area tests",
