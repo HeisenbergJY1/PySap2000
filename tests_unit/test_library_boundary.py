@@ -118,15 +118,23 @@ print("core-imports-ok")
     assert "core-imports-ok" in result.stdout
 
 
-def test_imported_package_and_all_declared_packages_live_under_src():
+def test_declared_packages_use_src_layout_and_installed_package_is_consistent():
     import importlib
     import PySap2000
+    import sysconfig
 
-    package_root = ROOT / "src" / "PySap2000"
-    assert Path(PySap2000.__file__).resolve() == package_root / "__init__.py"
+    source_root = ROOT / "src" / "PySap2000"
+    package_root = Path(PySap2000.__file__).resolve().parent
+    # Editable development installs and release wheels have different roots.
+    assert package_root in {
+        source_root.resolve(),
+        (Path(sysconfig.get_path("purelib")) / "PySap2000").resolve(),
+    }
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     for name in metadata["tool"]["setuptools"]["packages"]:
+        assert (ROOT / "src" / Path(*name.split(".")) / "__init__.py").is_file()
         module = importlib.import_module(name)
         assert Path(module.__file__).resolve().is_relative_to(package_root)
+    assert (source_root / "py.typed").is_file()
     assert (package_root / "py.typed").is_file()
     assert not (ROOT / "__init__.py").exists()
