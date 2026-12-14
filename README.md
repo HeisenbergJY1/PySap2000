@@ -395,7 +395,7 @@ For frames, areas and cables the supported patch is `section`; links support
 ### Bulk reads, writes and quantities
 
 ```python
-from PySap2000 import bulk
+import PySap2000.bulk as bulk
 from PySap2000.statistics import FrameMass, SteelUsage, ConcreteUsage, MaterialUsage
 
 # Existing, analyzed model with frame 12, joint TIP and case DEAD.
