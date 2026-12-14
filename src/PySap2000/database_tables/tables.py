@@ -16,28 +16,66 @@ API Reference:
     - DatabaseTables.ShowTablesInExcel
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
-from PySap2000.com_helper import com_data, com_ret
-
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from threading import RLock
-from typing import List, Optional, Tuple, Dict, Any, Union, Sequence, Iterator
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 from weakref import WeakSet
-from .data_classes import TableImportType, TableExportFormat, TableInfo, TableField, TableData, ApplyResult
+
+from PySap2000._names import normalize_names
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    integer,
+    native_return_code,
+    optional_text,
+    required_fields,
+    required_values,
+    text,
+    valid_columns,
+    valid_name,
+    valid_names,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
+from PySap2000.exceptions import COMError
+
+from .data_classes import ApplyResult, TableData, TableExportFormat, TableField, TableImportType, TableInfo
 
 
-def _clean_selected_names(values: Any) -> List[str]:
-    """Normalize SAP display-selection name lists."""
-    result: List[str] = []
-    for value in values or []:
-        text = str(value or "").strip()
-        if not text or text == "None":
-            continue
-        result.append(text)
-    return result
+def _display_names(model, method):
+    # SAP2000 26.3 returns a single null BSTR for zero display selections.
+    # Keep that exception local to this API and require a successful status.
+    def valid(count, names):
+        return valid_names(count, names) or (
+            type(count) is int and count == 0 and names in (None, (None,), [None])
+        )
+
+    count, names = required_fields("DatabaseTables." + method, "display selection",
+                                   lambda: getattr(model.DatabaseTables, method)(0, []), 2, validate=valid)
+    return list(names) if count else []
+
+
+def _catalog(model, *, include_empty):
+    """Do not cache truncated metadata or invent missing names/import types."""
+    method = "GetAllTables" if include_empty else "GetAvailableTables"
+
+    def valid_catalog(count, keys, names, types, *flags):
+        return (valid_names(count, keys)
+                and all(isinstance(a, (list, tuple)) and len(a) == count for a in (names, types, *flags))
+                and all(isinstance(name, str) for name in names)
+                and all(type(value) is int for value in types)
+                and (not flags or all(isinstance(flag, bool) for flag in flags[0])))
+
+    _, keys, names, types, *flags = required_fields(
+        "DatabaseTables." + method, "catalog",
+        lambda: getattr(model.DatabaseTables, method)(0, [], [], []),
+        (4, 5) if include_empty else 4, validate=valid_catalog,
+    )
+    return [TableInfo(key, names[i], types[i], flags[0][i] if flags else include_empty)
+            for i, key in enumerate(keys)]
 
 
 def _raw_com_ret(result: Any) -> int:
@@ -94,7 +132,7 @@ def _extract_table_array_payload(result: Any) -> Tuple[int, List[str], int, List
 
     field_keys = [str(value or "") for value in list(payload[field_keys_index]) or []]
     num_records = int(payload[num_records_index] or 0)
-    data = [str(value or "") for value in list(payload[data_index]) or []]
+    data = ["" if value is None else str(value) for value in payload[data_index]]
     return table_version, field_keys, num_records, data
 
 
@@ -107,6 +145,8 @@ class _TableReadScope:
     # Shared lifetime/generation only; metadata stays in the caller's ContextVar.
     model: Any
     generation: int = 0
+    selection: Optional[Tuple[Tuple[int, str], ...]] = None
+    selection_captured: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,6 +171,20 @@ def _get_table_read_cache(model) -> Optional[_TableReadCache]:
                 return _TableReadCache(cache.scope, cache.scope.generation)
             return cache
     return None
+
+
+def _capture_table_read_selection(model) -> None:
+    """Capture selection immediately before the first display-table call in a scope."""
+    cache = _get_table_read_cache(model)
+    if cache is None or cache.scope.selection_captured:
+        return
+    select_obj = getattr(model, "SelectObj", None)
+    if select_obj is not None:
+        from PySap2000.selection.select import get_selected_raw, _validate_selection_restorable
+        selection = tuple(get_selected_raw(model))
+        _validate_selection_restorable(model, selection)
+        cache.scope.selection = selection
+    cache.scope.selection_captured = True
 
 
 def _store_table_read_cache(cache: _TableReadCache) -> None:
@@ -178,7 +232,11 @@ class DatabaseTables:
         rows are always read afresh. After mutating ``app.model`` directly
         during a scope, call ``clear_table_cache(app.model)`` before reading
         again. Existing library invalidation calls also clear active scopes.
-        Failed resolutions are never cached.
+        Failed resolutions are never cached. SAP2000 display-table reads clear the
+        current selection, so the owning scope snapshots and restores it once.
+        Standalone display-table calls get a short scope automatically. If a
+        selected object type cannot be restored safely, the query fails before
+        invoking the table API.
         """
         if _get_table_read_cache(model) is not None:
             yield
@@ -188,10 +246,29 @@ class DatabaseTables:
         with _table_read_scope_lock:
             _active_table_read_scopes.add(scope)
         _table_read_caches.set((*_table_read_caches.get(), _TableReadCache(scope)))
+        operation_error = None
         try:
             yield
+        except BaseException as exc:
+            operation_error = exc
+            try:
+                if scope.selection_captured and scope.selection is not None:
+                    from PySap2000.selection.select import _restore_selection
+                    _restore_selection(model, scope.selection)
+            except Exception as restore_error:
+                raise COMError("Table read failed and selection restoration also failed", details={
+                    "operation": "DatabaseTables.GetTableForDisplayArray",
+                    "read_error": str(operation_error),
+                    "selection_restore_error": str(restore_error),
+                    "selection_restore_supported": False,
+                }) from restore_error
+            raise
+        else:
+            if scope.selection_captured and scope.selection is not None:
+                from PySap2000.selection.select import _restore_selection
+                _restore_selection(model, scope.selection)
         finally:
-            # Expire inherited copies too, without retaining the model there.
+            # Expire inherited copies too, without retaining the model.
             scope.model = None
             with _table_read_scope_lock:
                 _active_table_read_scopes.discard(scope)
@@ -204,6 +281,7 @@ class DatabaseTables:
     # ==================== Table query ====================
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_available_tables(model) -> List[TableInfo]:
         """
         Get available table list (tables with data)
@@ -224,25 +302,7 @@ class DatabaseTables:
         if cache is not None and cache.tables is not None:
             return [TableInfo(**table.__dict__) for table in cache.tables]
 
-        result = model.DatabaseTables.GetAvailableTables(0, [], [], [])
-        
-        ret = com_ret(result)
-        if ret != 0:
-            return []
-        
-        num_tables = com_data(result, index=0, default=0)
-        table_keys = list(com_data(result, index=1, default=[]) or [])
-        table_names = list(com_data(result, index=2, default=[]) or [])
-        import_types = list(com_data(result, index=3, default=[]) or [])
-        
-        tables = []
-        for i in range(num_tables):
-            tables.append(TableInfo(
-                table_key=table_keys[i] if i < len(table_keys) else "",
-                table_name=table_names[i] if i < len(table_names) else "",
-                import_type=import_types[i] if i < len(import_types) else 0,
-                is_empty=False
-            ))
+        tables = _catalog(model, include_empty=False)
         if cache is not None:
             _store_table_read_cache(replace(
                 cache, tables=tuple(TableInfo(**table.__dict__) for table in tables)
@@ -266,7 +326,7 @@ class DatabaseTables:
         ))
 
     @staticmethod
-    def resolve_table_key(model, table_key: str) -> str:
+    def resolve_table_key(model, table_key: str, *, required: bool = False) -> str:
         requested_key = str(table_key or "").strip()
         if not requested_key:
             return ""
@@ -281,9 +341,12 @@ class DatabaseTables:
 
         try:
             available_tables = DatabaseTables.get_available_tables(model)
-        except Exception as exc:
-            from PySap2000.com_helper import propagate_com_error
-            propagate_com_error(exc, context="DatabaseTables.resolve_table_key")
+        except COMError as exc:
+            from PySap2000.config import config
+            if required or config.strict_mode:
+                exc.details["table_key"] = table_key
+                raise
+            # Compatibility lookup only: try the literal key, never cache the failure.
             available_tables = []
         if available_tables:
             exact_match = next(
@@ -346,6 +409,7 @@ class DatabaseTables:
         return [t.table_key for t in tables]
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_all_tables(model) -> List[TableInfo]:
         """
         Get all tables (including empty tables)
@@ -356,28 +420,8 @@ class DatabaseTables:
         Returns:
             list of `TableInfo` objects
         """
-        # API: GetAllTables(NumberTables, TableKey[], TableName[], ImportType[])
-        result = model.DatabaseTables.GetAllTables(0, [], [], [])
-        
-        ret = com_ret(result)
-        if ret != 0:
-            return []
-        
-        num_tables = com_data(result, index=0, default=0)
-        table_keys = list(com_data(result, index=1, default=[]) or [])
-        table_names = list(com_data(result, index=2, default=[]) or [])
-        import_types = list(com_data(result, index=3, default=[]) or [])
-        
-        tables = []
-        for i in range(num_tables):
-            tables.append(TableInfo(
-                table_key=table_keys[i] if i < len(table_keys) else "",
-                table_name=table_names[i] if i < len(table_names) else "",
-                import_type=import_types[i] if i < len(import_types) else 0,
-                is_empty=True  # `GetAllTables` does not return `IsEmpty`
-            ))
-        return tables
-    
+        return _catalog(model, include_empty=True)
+
     @staticmethod
     def get_all_table_keys(model) -> List[str]:
         """
@@ -413,31 +457,18 @@ class DatabaseTables:
         # API: GetAllFieldsInTable(TableKey, TableVersion, NumberFields, 
         #      FieldKey[], FieldName[], Description[], UnitsString[], IsImportable[])
         # Returns: [TableVersion, NumberFields, FieldKey[], FieldName[], Description[], UnitsString[], IsImportable[], ret]
-        result = model.DatabaseTables.GetAllFieldsInTable(
-            table_key, table_version, 0, [], [], [], [], []
+        def valid(version, n, keys, labels, descriptions, units, flags):
+            return (integer(version) and valid_columns(n, keys, labels, descriptions, units, flags)
+                    and len(set(keys or ())) == n and all(map(valid_name, keys or ()))
+                    and all(map(text, labels or ())) and all(map(boolean, flags or ()))
+                    and all(map(optional_text, descriptions or ())) and all(map(optional_text, units or ())))
+
+        _, count, keys, labels, descriptions, units, flags = required_fields(
+            "DatabaseTables.GetAllFieldsInTable", table_key,
+            lambda: model.DatabaseTables.GetAllFieldsInTable(table_key, table_version, 0, [], [], [], [], []),
+            7, validate=valid,
         )
-        
-        ret = com_ret(result)
-        if ret != 0:
-            return []
-        
-        num_fields = com_data(result, index=1, default=0)
-        field_keys = list(com_data(result, index=2, default=[]) or [])
-        field_names = list(com_data(result, index=3, default=[]) or [])
-        descriptions = list(com_data(result, index=4, default=[]) or [])
-        units = list(com_data(result, index=5, default=[]) or [])
-        is_importable = list(com_data(result, index=6, default=[]) or [])
-        
-        fields = []
-        for i in range(num_fields):
-            fields.append(TableField(
-                field_key=field_keys[i] if i < len(field_keys) else "",
-                field_name=field_names[i] if i < len(field_names) else "",
-                description=descriptions[i] if i < len(descriptions) else "",
-                units=units[i] if i < len(units) else "",
-                is_importable=is_importable[i] if i < len(is_importable) else True
-            ))
-        return fields
+        return [TableField(keys[i], labels[i], descriptions[i], units[i], flags[i]) for i in range(count)]
     
     @staticmethod
     def get_all_fields_in_table(
@@ -469,11 +500,13 @@ class DatabaseTables:
     # ==================== Read tables ====================
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_table_for_display(
         model,
         table_key: str,
         field_keys: List[str] = None,
-        group_name: str = ""
+        group_name: str = "",
+        *, required: bool = False,
     ) -> Optional[TableData]:
         """
         Get display table data (array format).
@@ -482,6 +515,7 @@ class DatabaseTables:
             model: SapModel object
             table_key: table key
             field_keys: Field keys to retrieve. `None` or `[""]` means all fields.
+            required: Reject missing, failed, or malformed native reads with COMError.
             group_name: Group name. Empty string or `"All"` means all objects.
         
         Returns:
@@ -496,50 +530,79 @@ class DatabaseTables:
                 for row in data.iter_dicts():
                     print(row)
         """
-        resolved_table_key = DatabaseTables.resolve_table_key(model, table_key)
+        if _get_table_read_cache(model) is None:
+            with DatabaseTables.read_scope(model):
+                return DatabaseTables.get_table_for_display(
+                    model, table_key, field_keys, group_name, required=required
+                )
+
+        operation = "DatabaseTables.GetTableForDisplayArray"
+        details = {"operation": operation, "table_key": table_key, "object": table_key}
+        resolved_table_key = DatabaseTables.resolve_table_key(model, table_key, required=required)
         if not resolved_table_key:
+            if required:
+                raise COMError("Required table unavailable", details=details)
             return None
         normalized_field_keys = _normalize_field_key_request(field_keys)
 
-        call_variants = (
-            normalized_field_keys,
-            [""] if normalized_field_keys != [""] else [],
-        )
+        from PySap2000.config import config
+        # Only optional, non-strict callers may retry with all fields. A second
+        # request must not hide the native failure of a required projection.
+        _capture_table_read_selection(model)
+        call_variants = [normalized_field_keys]
+        if not required and not config.strict_mode:
+            call_variants.append([""])
 
-        final_result = None
-        for requested_fields in call_variants:
-            result = model.DatabaseTables.GetTableForDisplayArray(
-                resolved_table_key,
-                requested_fields,
-                group_name,
-                0,      # TableVersion (output)
-                [],     # FieldKeysIncluded (output)
-                0,      # NumberRecords (output)
-                []      # TableData (output)
-            )
-            final_result = result
-            if _raw_com_ret(result) == 0:
-                break
-
-        ret = com_ret(final_result, context="tables.py:get_table_for_display()")
-        if ret != 0 or final_result is None:
+        try:
+            for requested_fields in call_variants:
+                final_result = model.DatabaseTables.GetTableForDisplayArray(
+                    resolved_table_key, requested_fields, group_name, 0, [], 0, []
+                )
+                if native_return_code(final_result) == 0:
+                    break
+            ret = com_ret(final_result, context=operation)
+        except COMError as exc:
+            exc.details.update(details)
+            raise
+        except Exception as exc:
+            if not required:
+                raise
+            raise COMError("Display table read failed", details={**details, "error": str(exc)}) from exc
+        if ret != 0:
+            if required:
+                raise COMError("Display table read failed", details={**details, "return_code": ret,
+                               "native_return_code": native_return_code(final_result)})
             return None
+        if required:
+            details.update(return_code=0, native_return_code=0)
+            # Some versions echo the requested key array before the four output fields.
+            if (not isinstance(final_result, (tuple, list)) or len(final_result) not in (5, 6)
+                    or type(final_result[-5]) is not int or type(final_result[-3]) is not int
+                    or not isinstance(final_result[-4], (tuple, list))
+                    or not isinstance(final_result[-2], (tuple, list))):
+                raise COMError("Malformed display table response", details=details)
 
         table_version, included_field_keys, num_records, data = _extract_table_array_payload(final_result)
-        return TableData(
+        table = TableData(
             table_key=resolved_table_key,
             table_version=table_version,
             field_keys=included_field_keys,
             num_records=num_records,
             data=data,
         )
-    
+        if required:
+            try:
+                table.validate()
+            except (TypeError, ValueError) as exc:
+                raise COMError("Invalid display table", details={**details, "error": str(exc)}) from exc
+        return table
+
     @staticmethod
     def get_table_for_editing(
         model,
         table_key: str,
         group_name: str = ""
-    ) -> Optional[TableData]:
+    ) -> TableData:
         """
         Get editable table data (array format).
         
@@ -551,7 +614,7 @@ class DatabaseTables:
             group_name: group name (this parameter is currently inactive)
         
         Returns:
-            `TableData` object, or `None` on failure
+            `TableData` object
         
         Example:
             data = DatabaseTables.get_table_for_editing(model, "Joint Coordinates")
@@ -562,26 +625,17 @@ class DatabaseTables:
         # API: GetTableForEditingArray(TableKey, GroupName,
         #      TableVersion, FieldKeysIncluded[], NumberRecords, TableData[])
         # Returns: [TableVersion, FieldKeysIncluded[], NumberRecords, TableData[], ret]
-        result = model.DatabaseTables.GetTableForEditingArray(
-            table_key,
-            group_name,
-            0,      # TableVersion (output)
-            [],     # FieldKeysIncluded (output)
-            0,      # NumberRecords (output)
-            []      # TableData (output)
+        def valid(version, keys, count, cells):
+            return (integer(version) and isinstance(keys, (list, tuple)) and bool(keys)
+                    and valid_names(len(keys), keys) and integer(count) and count >= 0
+                    and valid_columns(count * len(keys), cells) and all(map(optional_text, cells or ())))
+
+        version, keys, count, data = required_fields(
+            "DatabaseTables.GetTableForEditingArray", table_key,
+            lambda: model.DatabaseTables.GetTableForEditingArray(table_key, group_name, 0, [], 0, []),
+            4, validate=valid,
         )
-        
-        ret = com_ret(result)
-        if ret != 0:
-            return None
-        
-        return TableData(
-            table_key=table_key,
-            table_version=com_data(result, index=0, default=0),
-            field_keys=list(com_data(result, index=1, default=[]) or []),
-            num_records=com_data(result, index=2, default=0),
-            data=list(com_data(result, index=3, default=[]) or [])
-        )
+        return TableData(table_key, version, list(keys), count, list(data or ()))
 
     
     # ==================== Edit tables ====================
@@ -750,7 +804,7 @@ class DatabaseTables:
         if not selected:
             return -1
         invalidate_table_metadata(model)
-        result = model.DatabaseTables.SetLoadPatternsSelectedForDisplay(load_patterns or [])
+        result = model.DatabaseTables.SetLoadPatternsSelectedForDisplay(normalize_names(load_patterns))
         return com_ret(result)
     
     @staticmethod
@@ -773,7 +827,7 @@ class DatabaseTables:
         if not selected:
             return -1
         invalidate_table_metadata(model)
-        result = model.DatabaseTables.SetLoadCasesSelectedForDisplay(load_cases or [])
+        result = model.DatabaseTables.SetLoadCasesSelectedForDisplay(normalize_names(load_cases))
         return com_ret(result)
     
     @staticmethod
@@ -796,7 +850,7 @@ class DatabaseTables:
         if not selected:
             return -1
         invalidate_table_metadata(model)
-        result = model.DatabaseTables.SetLoadCombinationsSelectedForDisplay(load_combos or [])
+        result = model.DatabaseTables.SetLoadCombinationsSelectedForDisplay(normalize_names(load_combos))
         return com_ret(result)
     
     # ==================== Export ====================
@@ -970,18 +1024,14 @@ class DatabaseTables:
         Returns:
             (csv_string, ret) tuple
         """
-        if field_keys is None:
-            field_keys = []
-        
-        result = model.DatabaseTables.GetTableForDisplayCSVString(
-            table_key,
-            field_keys,
-            group_name,
-            0,    # TableVersion (output)
-            ""  # CSVString (output)
-        )
-        
-        return com_data(result, index=-2, default=""), com_ret(result)
+        with DatabaseTables.read_scope(model):
+            _capture_table_read_selection(model)
+            _, _, csv = required_values(
+                "DatabaseTables.GetTableForDisplayCSVString", table_key,
+                lambda: model.DatabaseTables.GetTableForDisplayCSVString(table_key, field_keys or [], group_name, 0, ""),
+                lambda keys: keys is None or isinstance(keys, (list, tuple)) and all(map(text, keys)), integer, text,
+            )
+            return csv, 0
     
     @staticmethod
     def get_table_for_editing_csv_file(
@@ -1017,7 +1067,7 @@ class DatabaseTables:
     def get_table_for_editing_csv_string(
         model,
         table_key: str,
-        field_keys: List[str] = None
+        group_name: str = ""
     ) -> Tuple[str, int]:
         """
         Get editable table data as a CSV string
@@ -1025,21 +1075,16 @@ class DatabaseTables:
         Args:
             model: SapModel object
             table_key: table key
-            field_keys: Field keys to retrieve. `None` means all fields.
+            group_name: Group filter; the native editing API has no field projection.
         
         Returns:
             (csv_string, ret) tuple
         """
-        if field_keys is None:
-            field_keys = []
-        
-        result = model.DatabaseTables.GetTableForEditingCSVString(
-            table_key,
-            field_keys,
-            ""  # CSVString (output)
+        _, csv = required_values(
+            "DatabaseTables.GetTableForEditingCSVString", table_key,
+            lambda: model.DatabaseTables.GetTableForEditingCSVString(table_key, group_name, 0, ""), integer, text,
         )
-        
-        return com_data(result, index=-2, default=""), com_ret(result)
+        return csv, 0
     
     @staticmethod
     def set_table_for_editing_csv_file(
@@ -1104,12 +1149,7 @@ class DatabaseTables:
         Returns:
             (load_patterns, ret) tuple
         """
-        result = model.DatabaseTables.GetLoadPatternsSelectedForDisplay(0, [])
-
-        ret = com_ret(result)
-        if ret == 0:
-            return _clean_selected_names(com_data(result, index=1, default=[])), ret
-        return [], -1
+        return _display_names(model, "GetLoadPatternsSelectedForDisplay"), 0
     
     @staticmethod
     def get_load_cases_selected(model) -> Tuple[List[str], int]:
@@ -1122,12 +1162,7 @@ class DatabaseTables:
         Returns:
             (load_cases, ret) tuple
         """
-        result = model.DatabaseTables.GetLoadCasesSelectedForDisplay(0, [])
-
-        ret = com_ret(result)
-        if ret == 0:
-            return _clean_selected_names(com_data(result, index=1, default=[])), ret
-        return [], -1
+        return _display_names(model, "GetLoadCasesSelectedForDisplay"), 0
     
     @staticmethod
     def get_load_combinations_selected(model) -> Tuple[List[str], int]:
@@ -1140,12 +1175,7 @@ class DatabaseTables:
         Returns:
             (load_combos, ret) tuple
         """
-        result = model.DatabaseTables.GetLoadCombinationsSelectedForDisplay(0, [])
-
-        ret = com_ret(result)
-        if ret == 0:
-            return _clean_selected_names(com_data(result, index=1, default=[])), ret
-        return [], -1
+        return _display_names(model, "GetLoadCombinationsSelectedForDisplay"), 0
     
     # ==================== Named sets ====================
     
@@ -1160,22 +1190,13 @@ class DatabaseTables:
         Returns:
             (section_cuts, ret) tuple
         """
-        result = model.DatabaseTables.GetSectionCutsSelectedForDisplay(0, [])
-        
-        ret = com_ret(result)
-        if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
-        return [], -1
+        return _display_names(model, "GetSectionCutsSelectedForDisplay"), 0
     
     @staticmethod
     def _update_named_selection(model, getter_name, setter_name, names, selected):
         api = model.DatabaseTables
-        current = getattr(api, getter_name)(0, [])
-        code = com_ret(current, context=getter_name)
-        if code:
-            return code
-        existing = list(com_data(current, 1, []) or [])[:com_data(current, 0, 0)]
-        requested = list(dict.fromkeys(str(name) for name in names))
+        existing = _display_names(model, getter_name)
+        requested = normalize_names(names)
         updated = list(dict.fromkeys(existing + requested)) if selected else [name for name in existing if name not in requested]
         invalidate_table_metadata(model)
         return com_ret(getattr(api, setter_name)(updated), context=setter_name)
@@ -1196,12 +1217,7 @@ class DatabaseTables:
         Returns:
             (generalized_displacements, ret) tuple
         """
-        result = model.DatabaseTables.GetGeneralizedDisplacementsSelectedForDisplay(0, [])
-        
-        ret = com_ret(result)
-        if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
-        return [], -1
+        return _display_names(model, "GetGeneralizedDisplacementsSelectedForDisplay"), 0
     
     @staticmethod
     def set_generalized_displacements_selected(model, generalized_displacements: List[str], selected: bool = True) -> int:
@@ -1220,12 +1236,7 @@ class DatabaseTables:
         Returns:
             (named_sets, ret) tuple
         """
-        result = model.DatabaseTables.GetPushoverNamedSetsSelectedForDisplay(0, [])
-        
-        ret = com_ret(result)
-        if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
-        return [], -1
+        return _display_names(model, "GetPushoverNamedSetsSelectedForDisplay"), 0
     
     @staticmethod
     def set_pushover_named_sets_selected(model, named_sets: List[str], selected: bool = True) -> int:
@@ -1243,12 +1254,7 @@ class DatabaseTables:
         Returns:
             (named_sets, ret) tuple
         """
-        result = model.DatabaseTables.GetJointResponseSpectraNamedSetsSelectedForDisplay(0, [])
-        
-        ret = com_ret(result)
-        if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
-        return [], -1
+        return _display_names(model, "GetJointResponseSpectraNamedSetsSelectedForDisplay"), 0
     
     @staticmethod
     def set_joint_response_spectra_named_sets_selected(model, named_sets: List[str], selected: bool = True) -> int:
@@ -1266,12 +1272,7 @@ class DatabaseTables:
         Returns:
             (named_sets, ret) tuple
         """
-        result = model.DatabaseTables.GetPlotFunctionTracesNamedSetsSelectedForDisplay(0, [])
-        
-        ret = com_ret(result)
-        if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
-        return [], -1
+        return _display_names(model, "GetPlotFunctionTracesNamedSetsSelectedForDisplay"), 0
     
     @staticmethod
     def set_plot_function_traces_named_sets_selected(model, named_sets: List[str], selected: bool = True) -> int:
@@ -1289,12 +1290,7 @@ class DatabaseTables:
         Returns:
             (named_sets, ret) tuple
         """
-        result = model.DatabaseTables.GetElementVirtualWorkNamedSetsSelectedForDisplay(0, [])
-        
-        ret = com_ret(result)
-        if ret == 0:
-            return list(com_data(result, index=1, default=[]) or []), ret
-        return [], -1
+        return _display_names(model, "GetElementVirtualWorkNamedSetsSelectedForDisplay"), 0
     
     @staticmethod
     def set_element_virtual_work_named_sets_selected(model, named_sets: List[str], selected: bool = True) -> int:
@@ -1307,13 +1303,12 @@ class DatabaseTables:
     def get_table_output_options(model) -> Tuple[Dict[str, Any], int]:
         """Read all 18 native result display options in their native order."""
         keys = ('base_reaction_gx', 'base_reaction_gy', 'base_reaction_gz', 'all_modes', 'start_mode', 'end_mode', 'all_buckling_modes', 'start_buckling_mode', 'end_buckling_mode', 'modal_history', 'direct_history', 'nonlinear_static', 'multistep_static', 'steady_state', 'steady_state_option', 'power_spectral_density', 'combo', 'bridge_design')
-        result = model.DatabaseTables.GetTableOutputOptionsForDisplay()
-        code = com_ret(result, context="GetTableOutputOptionsForDisplay")
-        if code:
-            return {}, code
-        if len(result) != len(keys) + 1:
-            raise ValueError("Incomplete table output options response")
-        return dict(zip(keys, result[:-1])), 0
+        values = required_values(
+            "DatabaseTables.GetTableOutputOptionsForDisplay", "display options",
+            lambda: model.DatabaseTables.GetTableOutputOptionsForDisplay(),
+            valid_numbers, valid_numbers, valid_numbers, boolean, integer, integer, boolean, *([integer] * 11),
+        )
+        return dict(zip(keys, values)), 0
     
     @staticmethod
     def set_table_output_options(model, *, base_reaction_gx=0.0, base_reaction_gy=0.0, base_reaction_gz=0.0, all_modes=True, start_mode=1, end_mode=1, all_buckling_modes=True, start_buckling_mode=1, end_buckling_mode=1, modal_history=1, direct_history=1, nonlinear_static=1, multistep_static=1, steady_state=1, steady_state_option=1, power_spectral_density=1, combo=1, bridge_design=1) -> int:
@@ -1328,7 +1323,7 @@ class DatabaseTables:
         """
         Get obsolete table-key mapping.
         
-        Returns a mapping from obsolete keys to replacement keys.
+        Returns a mapping from obsolete keys to native notes.
         
         Args:
             model: SapModel object
@@ -1338,21 +1333,13 @@ class DatabaseTables:
             mapping_dict: `{old_key: new_key}`
         """
         # API: GetObsoleteTableKeyList(NumberItems, OldKey[], NewKey[])
-        result = model.DatabaseTables.GetObsoleteTableKeyList(0, [], [])
-        
-        ret = com_ret(result)
-        if ret != 0:
-            return {}, -1
-        
-        num_items = com_data(result, index=0, default=0)
-        old_keys = list(com_data(result, index=1, default=[]) or [])
-        new_keys = list(com_data(result, index=2, default=[]) or [])
-        
-        mapping = {}
-        for i in range(num_items):
-            if i < len(old_keys) and i < len(new_keys):
-                mapping[old_keys[i]] = new_keys[i]
-        return mapping, ret
+        _, keys, notes = required_fields(
+            "DatabaseTables.GetObsoleteTableKeyList", "tables",
+            lambda: model.DatabaseTables.GetObsoleteTableKeyList(0, [], []), 3,
+            validate=lambda n, k, v: (valid_columns(n, k, v) and len(set(k or ())) == n
+                                     and all(map(valid_name, k or ())) and all(map(text, v or ()))),
+        )
+        return dict(zip(keys or (), notes or ())), 0
     
     @staticmethod
     def find_tables(model, keyword: str, include_empty: bool = False) -> List[TableInfo]:

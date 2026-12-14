@@ -229,9 +229,11 @@ def _validate_section(section_type, params):
         raise ValueError("Box wall thickness leaves no inner opening")
 
 
-def prepare_scene(scene, options=None, *, source_id=None):
+def prepare_scene(scene, options=None, *, source_id=None, progress=None):
     if not isinstance(scene, Scene3D):
         raise TypeError("Expected Scene3D")
+    from PySap2000.utils.progress import progress_reporter
+    reporter = progress_reporter(progress)
     options = options or DisplayOptions()
     unit = length_unit(scene)
     to_metres = {"m": 1.0, "mm": 0.001, "cm": 0.01, "in": 0.0254, "ft": 0.3048}[unit]
@@ -286,7 +288,7 @@ def prepare_scene(scene, options=None, *, source_id=None):
         items.append(item)
         return item
 
-    for frame in scene.frames:
+    for frame in reporter.items("Preparing member geometry", scene.frames):
         identity = frame.object_identity
         if not accepted(*identity, frame.groups, frame.section_name):
             continue
@@ -385,7 +387,7 @@ def prepare_scene(scene, options=None, *, source_id=None):
             )
             append(identity, "polyline", (start, end), frame.group, frame.section_name)
 
-    for area in scene.areas:
+    for area in (reporter.items("Preparing area geometry", scene.areas) if "area" in options.kinds else scene.areas):
         if not accepted("area", area.name, area.groups, area.section_name):
             continue
         connected.update(area.points)
@@ -409,7 +411,7 @@ def prepare_scene(scene, options=None, *, source_id=None):
             )
 
     visible_nodes = set()
-    for node in scene.nodes:
+    for node in (reporter.items("Preparing point geometry", scene.nodes) if "point" in options.kinds else scene.nodes):
         if "point" not in options.kinds:
             continue
         direct = accepted("point", node.name, node.groups)
@@ -423,7 +425,7 @@ def prepare_scene(scene, options=None, *, source_id=None):
         if wants_label(("point", node.name)):
             append(("point", node.name), "text", (node.xyz,), text=node.name)
 
-    for restraint in scene.restraints:
+    for restraint in (reporter.items("Preparing restraint geometry", scene.restraints) if "restraint" in options.kinds else scene.restraints):
         if "restraint" not in options.kinds:
             continue
         node = nodes[restraint.node]

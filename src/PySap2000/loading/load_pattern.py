@@ -37,15 +37,15 @@ Usage:
     all_patterns = LoadPattern.get_all(model)
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
-
-
 from dataclasses import dataclass
-from typing import List, Optional, ClassVar, Union
 from enum import IntEnum
+from typing import ClassVar, List
 
+from PySap2000._creation import creation_write
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import com_ret, read_name_list, required_fields, valid_numbers
+from PySap2000.contracts import model_operation
 
 
 class LoadPatternType(IntEnum):
@@ -125,51 +125,31 @@ class LoadPattern:
         Returns:
             `0` if successful, `-1` if it already exists.
         """
-        # Check whether the load pattern already exists.
-        if self.name:
-            try:
-                existing = self.get_name_list(model)
-                if self.name in existing:
-                    return -1
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="loading/load_pattern.py")
-                pass
-        
+        if self.name and self.name in self.get_name_list(model):
+            return CreateSkip.ALREADY_EXISTS
+
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
-        result = com_ret(model.LoadPatterns.Add(
+        return creation_write(lambda: model.LoadPatterns.Add(
             self.name,
             int(self.load_type),
             self.self_weight_multiplier,
             self.add_load_case
         ), context="LoadPatterns.Add")
-        return com_ret(result)
     
     def _get(self, model) -> int:
-        """
-        Retrieve load pattern data from the model.
-        
-        Args:
-            model: SAP2000 SapModel object
-            
-        Returns:
-            `0` if successful.
-        """
-        # Get the load pattern type.
-        result = model.LoadPatterns.GetLoadType(self.name, 0)
-        try:
-            self.load_type = LoadPatternType(com_data(result, 0, 0))
-        except ValueError:
-            self.load_type = LoadPatternType.OTHER
-        ret1 = com_ret(result)
-        
-        # Get the self-weight multiplier.
-        result = model.LoadPatterns.GetSelfWTMultiplier(self.name, 0.0)
-        self.self_weight_multiplier = com_data(result, 0, 0.0)
-        ret2 = com_ret(result)
-        
-        return 0 if ret1 == 0 and ret2 == 0 else -1
-    
+        kind, = required_fields(
+            "LoadPatterns.GetLoadType", self.name, lambda: model.LoadPatterns.GetLoadType(self.name, 0), 1,
+            validate=lambda v: type(v) is int and v in LoadPatternType._value2member_map_,
+        )
+        multiplier, = required_fields(
+            "LoadPatterns.GetSelfWTMultiplier", self.name,
+            lambda: model.LoadPatterns.GetSelfWTMultiplier(self.name, 0.0), 1, validate=valid_numbers,
+        )
+        self.load_type = LoadPatternType(kind)
+        self.self_weight_multiplier = multiplier
+        return 0
+
     def _delete(self, model) -> int:
         """
         Delete a load pattern.
@@ -253,6 +233,7 @@ class LoadPattern:
         return model.LoadPatterns.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """
         Get the names of all load patterns.
@@ -263,45 +244,17 @@ class LoadPattern:
         Returns:
             List of load pattern names.
         """
-        result = model.LoadPatterns.GetNameList(0, [])
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-        return []
+        return read_name_list(model, "LoadPatterns")
     
     @classmethod
-    def get_by_name(cls, model, name: str) -> Optional["LoadPattern"]:
-        """
-        Get a load pattern by name.
-        
-        Args:
-            model: SAP2000 SapModel object
-            name: Load pattern name
-            
-        Returns:
-            `LoadPattern` instance, or `None` if it does not exist.
-        """
-        lp = cls(name=name)
-        ret = lp._get(model)
-        if ret == 0:
-            return lp
-        return None
-    
+    @model_operation(read_only=True)
+    def get_by_name(cls, model, name: str) -> "LoadPattern":
+        """Read a complete definition or raise COMError; use get_name_list for existence."""
+        item = cls(name=name)
+        item._get(model)
+        return item
+
     @classmethod
+    @model_operation(read_only=True)
     def get_all(cls, model) -> List["LoadPattern"]:
-        """
-        Get all load patterns.
-        
-        Args:
-            model: SAP2000 SapModel object
-            
-        Returns:
-            List of `LoadPattern`.
-        """
-        names = cls.get_name_list(model)
-        result = []
-        for name in names:
-            lp = cls.get_by_name(model, name)
-            if lp:
-                result.append(lp)
-        return result
+        return [cls.get_by_name(model, name) for name in cls.get_name_list(model)]

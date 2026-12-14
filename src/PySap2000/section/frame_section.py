@@ -24,17 +24,25 @@ Usage:
     rect._create(model)
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
-
-
 from dataclasses import dataclass, field
-from typing import Optional, List, Dict, ClassVar
 from enum import IntEnum
-from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
+from numbers import Integral
+from typing import ClassVar, Dict, List, Optional
 
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._loaded import LoadedFields, fresh_read
+from PySap2000._mutation import invalidate_table_metadata
+from PySap2000._quantities import fail, mass_density, number, section_properties
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import (
+    com_ret,
+    propagate_com_error,
+    read_name_list,
+    required_fields,
+    valid_name,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
 
 
 class FrameSectionType(IntEnum):
@@ -85,8 +93,73 @@ SECTION_TYPE_NAMES: Dict[FrameSectionType, str] = {
 }
 
 
+# Native shape outputs start with FileName, MatProp and end with Color, Notes, GUID.
+# GetGeneral and GetSDSection have separate layouts. Use the same signatures for
+# mass statistics so the two read paths cannot disagree on the material index.
+_WEB = ("height", "width", "flange_thickness", "web_thickness")
+_SHAPES = {
+    FrameSectionType.RECTANGULAR: ("GetRectangle", ("height", "width")),
+    FrameSectionType.CIRCLE: ("GetCircle", ("outer_diameter",)),
+    FrameSectionType.PIPE: ("GetPipe", ("outer_diameter", "wall_thickness")),
+    FrameSectionType.BOX: ("GetTube_1", (*_WEB, "fillet_radius")),
+    FrameSectionType.I_SECTION: ("GetISection_1", (*_WEB, "bottom_flange_width", "bottom_flange_thickness", "fillet_radius")),
+    FrameSectionType.ANGLE: ("GetAngle_1", (*_WEB, "fillet_radius")),
+    FrameSectionType.CHANNEL: ("GetChannel_2", (*_WEB, "fillet_radius", "mirror_about_2")),
+    FrameSectionType.T_SECTION: ("GetTee_1", (*_WEB, "fillet_radius", "mirror_about_3")),
+    FrameSectionType.DOUBLE_ANGLE: ("GetDblAngle_2", (*_WEB, "back_to_back_distance", "fillet_radius", "mirror_about_3")),
+    FrameSectionType.DOUBLE_CHANNEL: ("GetDblChannel_1", (*_WEB, "back_to_back_distance", "fillet_radius")),
+}
+
+
+def read_section_type(model, name):
+    return required_fields("PropFrame.GetTypeOAPI", name, lambda: model.PropFrame.GetTypeOAPI(name), 1,
+                           validate=lambda kind: isinstance(kind, Integral) and not isinstance(kind, bool))[0]
+
+
+def read_shape(model, name, kind, *, allow_empty_material=False):
+    """Retain a blank material only when diagnosing unresolved references."""
+    def material_ok(value):
+        return isinstance(value, str) if allow_empty_material else valid_name(value)
+
+    if kind == FrameSectionType.SD:
+        data = required_fields("PropFrame.GetSDSection", name, lambda: model.PropFrame.GetSDSection(name), 8,
+                               validate=lambda mat, n, names, types, *_: material_ok(mat) and type(n) is int
+                               and all(isinstance(a, (list, tuple)) and len(a) == n for a in (names, types))
+                               and all(valid_name(shape) for shape in names))
+        return dict(material=data[0], color=data[-3], notes=data[-2] or "", guid=data[-1] or None)
+    if kind == FrameSectionType.GENERAL:
+        data = required_fields("PropFrame.GetGeneral", name, lambda: model.PropFrame.GetGeneral(name), 19,
+                               validate=lambda _, mat, h, w, *_rest: material_ok(mat) and valid_numbers(h, w))
+        dimensions = ("height", "width")
+    elif kind in _SHAPES:
+        method, dimensions = _SHAPES[kind]
+
+        def valid_shape(_, material, *values):
+            return material_ok(material) and all(
+                isinstance(value, bool) if field.startswith("mirror_") else valid_numbers(value)
+                for field, value in zip(dimensions, values)
+            )
+
+        data = required_fields("PropFrame." + method, name, lambda: getattr(model.PropFrame, method)(name),
+                               len(dimensions) + 5, validate=valid_shape)
+    else:
+        return None
+    return dict(file_name=data[0] or "", material=data[1], color=data[-3], notes=data[-2] or "",
+                guid=data[-1] or None, **dict(zip(dimensions, data[2:])))
+
+
+def frame_material(model, section, obj, *, kind=None):
+    if kind is None:
+        kind = read_section_type(model, section)
+    data = read_shape(model, section, kind)
+    if not data:
+        raise fail(obj, "section material", "Unsupported section type for quantity calculation",
+                   section=section, section_type=kind)
+    return data["material"]
+
+
 @dataclass
-class FrameSection:
+class FrameSection(LoadedFields):
     """Frame section property wrapper for SAP2000 `PropFrame`."""
     
     name: str = ""
@@ -134,16 +207,19 @@ class FrameSection:
     r33: float = 0.0            # Radius of gyration about local-3 [L]
     
     # Computed unit weight
-    _weight_per_meter: float = 0.0
+    _weight_per_meter: Optional[float] = None
     
     _object_type: ClassVar[str] = "PropFrame"
+    _identity_field = "name"
+    _public_properties = ("weight_per_meter",)
     
     @property
-    def weight_per_meter(self) -> float:
-        """Unit weight per length in `kg/m`."""
+    def weight_per_meter(self) -> Optional[float]:
+        """Mass per length in kg/m; None means not calculated."""
         return self._weight_per_meter
 
     @classmethod
+    @model_operation(read_only=True, calculations=('mass_kg_per_m',))
     def get_by_name(cls, model, name: str, *, calculate_weight: bool = True) -> 'FrameSection':
         """Get a section by name, optionally skipping unit-weight calculation."""
         prop = cls(name=name)
@@ -151,304 +227,79 @@ class FrameSection:
         return prop
 
     @classmethod
-    def get_all(cls, model) -> List['FrameSection']:
-        """Get all sections."""
-        names = cls.get_name_list(model)
-        props = []
-        for name in names:
-            try:
-                prop = cls.get_by_name(model, name)
-                props.append(prop)
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="section/frame_section.py")
-                pass
-        return props
-    
+    @model_operation(read_only=True)
+    def get_basic(cls, model, name: str) -> 'FrameSection':
+        """Read native section properties only; no density or display-unit calls."""
+        return cls.get_by_name(model, name, calculate_weight=False)
+
+    @classmethod
+    @model_operation(read_only=True, calculations=('mass_kg_per_m',))
+    def get_all(cls, model, *, calculate_weight: bool = True) -> List['FrameSection']:
+        """Do not silently omit a section when one required read fails."""
+        return [cls.get_by_name(model, name, calculate_weight=calculate_weight)
+                for name in cls.get_name_list(model)]
+
     @staticmethod
     def get_count(model) -> int:
         """Get the total number of sections."""
         return model.PropFrame.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model, property_type: FrameSectionType = None) -> List[str]:
         """Get the list of section names."""
         if property_type is not None:
-            result = model.PropFrame.GetNameList(property_type.value)
-        else:
-            result = model.PropFrame.GetNameList()
-        names = com_data(result, 1)
-        return list(names) if names else []
+            return read_name_list(model, "PropFrame", property_type.value)
+        return read_name_list(model, "PropFrame")
 
+    @fresh_read
     def _get(self, model, *, calculate_weight: bool = True) -> 'FrameSection':
         """Load section data from SAP2000."""
-        result = model.PropFrame.GetTypeOAPI(self.name)
-        type_val = com_data(result, 0)
-        ret = com_ret(result)
-        if type_val is None:
-            from PySap2000.exceptions import SectionError
-            raise SectionError(f"Failed to get section type for {self.name}")
-        if ret != 0:
-            from PySap2000.exceptions import SectionError
-            raise SectionError(f"Section {self.name} does not exist")
+        type_val = read_section_type(model, self.name)
         try:
             self.property_type = FrameSectionType(type_val)
             self.type_name = SECTION_TYPE_NAMES.get(self.property_type, f"Unknown type ({type_val})")
         except ValueError:
             self.property_type = None
             self.type_name = f"Unknown type ({type_val})"
-        self._get_properties_by_type(model)
-        # If material is empty, try a generic fallback getter.
-        if not self.material:
-            self._get_material_fallback(model)
-        # Load section properties.
-        self._get_sect_props(model)
-        # Compute unit weight.
-        if calculate_weight:
-            self._calculate_weight_per_meter(model)
-        return self
-    
-    def _get_properties_by_type(self, model):
-        """Load type-specific properties."""
-        if self.property_type == FrameSectionType.RECTANGULAR:
-            self._get_rectangle(model)
-        elif self.property_type == FrameSectionType.CIRCLE:
-            self._get_circle(model)
-        elif self.property_type == FrameSectionType.PIPE:
-            self._get_pipe(model)
-        elif self.property_type == FrameSectionType.BOX:
-            self._get_box(model)
-        elif self.property_type == FrameSectionType.I_SECTION:
-            self._get_isection(model)
-        elif self.property_type == FrameSectionType.ANGLE:
-            self._get_angle(model)
-        elif self.property_type == FrameSectionType.CHANNEL:
-            self._get_channel(model)
-        elif self.property_type == FrameSectionType.T_SECTION:
-            self._get_tee(model)
-        elif self.property_type == FrameSectionType.DOUBLE_ANGLE:
-            self._get_dbl_angle(model)
-        elif self.property_type == FrameSectionType.DOUBLE_CHANNEL:
-            self._get_dbl_channel(model)
-        elif self.property_type == FrameSectionType.GENERAL:
-            self._get_general(model)
-        elif self.property_type == FrameSectionType.SD:
-            self._get_sd_section(model)
-        elif self.property_type == FrameSectionType.VARIABLE:
+        from PySap2000.global_parameters import Units
+        self._mark_loaded("property_type", "type_name")
+        self._weight_per_meter = None
+        if self.property_type == FrameSectionType.VARIABLE:
             self._get_nonprismatic(model)
+            # A start-section material is descriptive, not a uniform line mass.
+            calculate_weight = False
+            if self.np_start_secs:
+                self.material = frame_material(model, self.np_start_secs[0], self.name)
+                self._mark_loaded("material")
+        else:
+            shape = read_shape(model, self.name, type_val)
+            if shape is None:
+                from PySap2000.exceptions import SectionError
+                raise SectionError("Unsupported section type", details={"object": self.name, "section_type": type_val})
+            vars(self).update(shape)
+            self._mark_loaded(*shape)
+        units = Units.get_present_units(model) if calculate_weight else None
+        (self.area, self.as2, self.as3, self.torsion, self.i22, self.i33, self.s22, self.s33,
+         self.z22, self.z33, self.r22, self.r33) = section_properties(model, self.name)
+        self._mark_loaded("area", "as2", "as3", "torsion", "i22", "i33", "s22", "s33",
+                          "z22", "z33", "r22", "r33")
+        if calculate_weight:
+            self._calculate_weight_per_meter(model, area=self.area, units=units)
+        return self
 
-    def _get_sect_props(self, model) -> None:
-        """
-        Load section properties from SAP2000.
-
-        Calls `PropFrame.GetSectProps` to obtain area, inertia, and related properties.
-        """
-        try:
-            result = model.PropFrame.GetSectProps(
-                self.name, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 
-                0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-            )
-            if com_data(result, 0) is not None:
-                self.area = com_data(result, 0, default=0.0)
-                self.as2 = com_data(result, 1, default=0.0)
-                self.as3 = com_data(result, 2, default=0.0)
-                self.torsion = com_data(result, 3, default=0.0)
-                self.i22 = com_data(result, 4, default=0.0)
-                self.i33 = com_data(result, 5, default=0.0)
-                self.s22 = com_data(result, 6, default=0.0)
-                self.s33 = com_data(result, 7, default=0.0)
-                self.z22 = com_data(result, 8, default=0.0)
-                self.z33 = com_data(result, 9, default=0.0)
-                self.r22 = com_data(result, 10, default=0.0)
-                self.r33 = com_data(result, 11, default=0.0)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="section/frame_section.py")
-            # Keep default values if the API call fails.
-            pass
-
-    def _calculate_weight_per_meter(self, model) -> float:
-        """Calculate kg/m with checked unit changes and required native reads."""
-        from PySap2000.global_parameters.units import Units, UnitSystem
-        from PySap2000.statistics._usage import read, number
-        if not self.material:
-            self._weight_per_meter = 0.0
-            return 0.0
-        with Units.temporary(model, UnitSystem.N_M_C):
-            area = read("PropFrame.GetSectProps", self.name,
-                        lambda: model.PropFrame.GetSectProps(self.name), 12)[0]
-            density = read("PropMaterial.GetWeightAndMass", self.material,
-                           lambda: model.PropMaterial.GetWeightAndMass(self.material), 2)[1]
-            weight = number(area, self.name, "section area") * number(density, self.material, "mass density")
-        self._weight_per_meter = weight
-        return weight
-
-    def _get_rectangle(self, model):
-        result = model.PropFrame.GetRectangle(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.color = com_data(result, 4, default=-1)
-            self.notes = com_data(result, 5, default="") or ""
-            self.guid = com_data(result, 6) or None
-    
-    def _get_circle(self, model):
-        result = model.PropFrame.GetCircle(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.outer_diameter = com_data(result, 2, default=0.0)
-            self.color = com_data(result, 3, default=-1)
-            self.notes = com_data(result, 4, default="") or ""
-            self.guid = com_data(result, 5) or None
-    
-    def _get_pipe(self, model):
-        result = model.PropFrame.GetPipe(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.outer_diameter = com_data(result, 2, default=0.0)
-            self.wall_thickness = com_data(result, 3, default=0.0)
-            self.color = com_data(result, 4, default=-1)
-            self.notes = com_data(result, 5, default="") or ""
-            self.guid = com_data(result, 6) or None
-
-    def _get_box(self, model):
-        result = model.PropFrame.GetTube_1(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.flange_thickness = com_data(result, 4, default=0.0)
-            self.web_thickness = com_data(result, 5, default=0.0)
-            self.bottom_flange_thickness = com_data(result, 6, default=0.0)
-            self.color = com_data(result, 7, default=-1)
-            self.notes = com_data(result, 8, default="") or ""
-            self.guid = com_data(result, 9) or None
-    
-    def _get_isection(self, model):
-        result = model.PropFrame.GetISection_1(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.flange_thickness = com_data(result, 4, default=0.0)
-            self.web_thickness = com_data(result, 5, default=0.0)
-            self.bottom_flange_width = com_data(result, 6, default=0.0)
-            self.bottom_flange_thickness = com_data(result, 7, default=0.0)
-            self.fillet_radius = com_data(result, 8, default=0.0)
-            self.color = com_data(result, 9, default=-1)
-            self.notes = com_data(result, 10, default="") or ""
-            self.guid = com_data(result, 11) or None
-
-    def _get_angle(self, model):
-        result = model.PropFrame.GetAngle_1(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.flange_thickness = com_data(result, 4, default=0.0)
-            self.web_thickness = com_data(result, 5, default=0.0)
-            self.fillet_radius = com_data(result, 6, default=0.0)
-            self.color = com_data(result, 7, default=-1)
-            self.notes = com_data(result, 8, default="") or ""
-            self.guid = com_data(result, 9) or None
-
-    def _get_channel(self, model):
-        result = model.PropFrame.GetChannel_2(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.flange_thickness = com_data(result, 4, default=0.0)
-            self.web_thickness = com_data(result, 5, default=0.0)
-            self.fillet_radius = com_data(result, 6, default=0.0)
-            self.mirror_about_2 = com_data(result, 7, default=False)
-            self.color = com_data(result, 8, default=-1)
-            self.notes = com_data(result, 9, default="") or ""
-            self.guid = com_data(result, 10) or None
-
-    def _get_tee(self, model):
-        result = model.PropFrame.GetTee_1(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.flange_thickness = com_data(result, 4, default=0.0)
-            self.web_thickness = com_data(result, 5, default=0.0)
-            self.fillet_radius = com_data(result, 6, default=0.0)
-            self.mirror_about_3 = com_data(result, 7, default=False)
-            self.color = com_data(result, 8, default=-1)
-            self.notes = com_data(result, 9, default="") or ""
-            self.guid = com_data(result, 10) or None
-
-    def _get_dbl_angle(self, model):
-        result = model.PropFrame.GetDblAngle_2(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.flange_thickness = com_data(result, 4, default=0.0)
-            self.web_thickness = com_data(result, 5, default=0.0)
-            self.back_to_back_distance = com_data(result, 6, default=0.0)
-            self.fillet_radius = com_data(result, 7, default=0.0)
-            self.mirror_about_3 = com_data(result, 8, default=False)
-            self.color = com_data(result, 9, default=-1)
-            self.notes = com_data(result, 10, default="") or ""
-            self.guid = com_data(result, 11) or None
-
-    def _get_dbl_channel(self, model):
-        result = model.PropFrame.GetDblChannel_1(self.name)
-        if com_data(result, 0) is not None:
-            self.file_name = com_data(result, 0, default="") or ""
-            self.material = com_data(result, 1, default="") or ""
-            self.height = com_data(result, 2, default=0.0)
-            self.width = com_data(result, 3, default=0.0)
-            self.flange_thickness = com_data(result, 4, default=0.0)
-            self.web_thickness = com_data(result, 5, default=0.0)
-            self.back_to_back_distance = com_data(result, 6, default=0.0)
-            self.fillet_radius = com_data(result, 7, default=0.0)
-            self.color = com_data(result, 8, default=-1)
-            self.notes = com_data(result, 9, default="") or ""
-            self.guid = com_data(result, 10) or None
-
-    def _get_general(self, model):
-        """Load a `GENERAL` section."""
-        try:
-            result = model.PropFrame.GetGeneral(
-                self.name, "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", ""
-            )
-            if com_data(result, 0) is not None:
-                self.file_name = com_data(result, 0, default="") or ""
-                self.material = com_data(result, 1, default="") or ""
-                self.height = com_data(result, 2, default=0.0)
-                self.width = com_data(result, 3, default=0.0)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="section/frame_section.py")
-            pass
-
-    def _get_sd_section(self, model):
-        """Load an `SD` (Section Designer) section."""
-        try:
-            # Section Designer sections use `GetSDSection` for basic info.
-            # GetSDSection(Name, MatProp, NumberItems, ShapeName[], MyType[], DesignType, Color, Notes, GUID)
-            result = model.PropFrame.GetSDSection(
-                self.name, "", 0, [], [], 0, 0, "", ""
-            )
-            mat = com_data(result, 0)
-            if mat is not None:
-                self.material = mat or ""  # `MatProp` is at index 0.
-                # `NumberItems` is at index 1; the rest follow.
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="section/frame_section.py")
-            # Fall back to the generic material getter.
-            self._get_material_fallback(model)
+    def _calculate_weight_per_meter(self, model, *, area=None, units=None) -> float:
+        """Compute kg/m using mass density, without changing display units."""
+        from PySap2000.global_parameters import Units, UnitConversion
+        if not valid_name(self.material):
+            raise fail(self.name, "section material", "Material name unavailable")
+        scale = UnitConversion.from_units(Units.get_present_units(model) if units is None else units)
+        if area is None:
+            area = section_properties(model, self.name)[0]
+        weight = scale.mass_per_length_to_kg_m(area, mass_density(model, self.material))
+        self._weight_per_meter = number(weight, self.name, "mass per metre in kg/m")
+        self._mark_loaded("weight_per_meter")
+        return self._weight_per_meter
 
     def _get_nonprismatic(self, model):
         """
@@ -457,60 +308,24 @@ class FrameSection:
         API: PropFrame.GetNonPrismatic(Name, NumberItems, StartSec[], EndSec[],
              MyLength[], MyType[], EI33[], EI22[], Color, Notes, GUID)
         """
-        try:
-            result = model.PropFrame.GetNonPrismatic(
-                self.name, 0, [], [], [], [], [], [], 0, "", ""
-            )
-            if com_data(result, 0) is not None:
-                self.np_num_segments = com_data(result, 0, default=0)
-                self.np_start_secs = list(com_data(result, 1, default=[])) if com_data(result, 1) else []
-                self.np_end_secs = list(com_data(result, 2, default=[])) if com_data(result, 2) else []
-                self.np_lengths = list(com_data(result, 3, default=[])) if com_data(result, 3) else []
-                self.np_length_types = list(com_data(result, 4, default=[])) if com_data(result, 4) else []
-                self.np_ei33 = list(com_data(result, 5, default=[])) if com_data(result, 5) else []
-                self.np_ei22 = list(com_data(result, 6, default=[])) if com_data(result, 6) else []
-                self.color = com_data(result, 7, default=-1)
-                self.notes = com_data(result, 8, default="") or ""
-                self.guid = com_data(result, 9) or None
-                
-                # Try to inherit the material from the first start section.
-                if self.np_start_secs and not self.material:
-                    try:
-                        sub = FrameSection.get_by_name(model, self.np_start_secs[0])
-                        self.material = sub.material
-                    except Exception as _com_exc:
-                        propagate_com_error(_com_exc, context="section/frame_section.py")
-                        pass
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="section/frame_section.py")
-            self._get_material_fallback(model)
+        def valid_segments(count, *fields):
+            return (isinstance(count, Integral) and not isinstance(count, bool) and count > 0
+                    and all(isinstance(a, (tuple, list)) and len(a) == count for a in fields[:6])
+                    and all(valid_name(n) for a in fields[:2] for n in a)
+                    and valid_numbers(*fields[2]) and all(type(v) is int for a in fields[3:6] for v in a)
+                    and type(fields[6]) is int and all(v is None or isinstance(v, str) for v in fields[7:]))
 
-    def _get_material_fallback(self, model):
-        """Generic last-resort material getter."""
-        # Try multiple APIs to recover the material name.
-        methods = [
-            # Method 1: `GetGeneral` for GENERAL sections.
-            lambda: model.PropFrame.GetGeneral(
-                self.name, "", "", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", ""
-            ),
-            # Method 2: `GetSDSection` for Section Designer sections.
-            lambda: model.PropFrame.GetSDSection(
-                self.name, "", 0, [], [], 0, 0, "", ""
-            ),
-        ]
-        
-        for method in methods:
-            try:
-                result = method()
-                mat_1 = com_data(result, 1)
-                mat_0 = com_data(result, 0)
-                mat = mat_1 if mat_1 else (mat_0 if mat_0 else "")
-                if mat and isinstance(mat, str) and mat.strip():
-                    self.material = mat
-                    return
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="section/frame_section.py")
-                continue
+        values = required_fields(
+            "PropFrame.GetNonPrismatic", self.name,
+            lambda: model.PropFrame.GetNonPrismatic(self.name, 0, [], [], [], [], [], [], 0, "", ""),
+            10, validate=valid_segments,
+        )
+        self.np_num_segments = values[0]
+        (self.np_start_secs, self.np_end_secs, self.np_lengths, self.np_length_types,
+         self.np_ei33, self.np_ei22) = map(list, values[1:7])
+        self.color, self.notes, self.guid = values[7], values[8] or "", values[9] or None
+        self._mark_loaded("np_num_segments", "np_start_secs", "np_end_secs", "np_lengths",
+                          "np_length_types", "np_ei33", "np_ei22", "color", "notes", "guid")
 
     def _create(self, model) -> int:
         """Create the section in SAP2000."""
@@ -554,7 +369,7 @@ class FrameSection:
                 existing = creation_names(model, self._object_type)
                 if self.name in existing:
                     _log.warning(f"FrameSection '{self.name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="section/frame_section.py")
                 pass
@@ -589,69 +404,69 @@ class FrameSection:
     
     def _create_rectangle(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetRectangle(
+        return creation_write(lambda: model.PropFrame.SetRectangle(
             self.name, self.material, self.height, self.width,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetRectangle")
     
     def _create_circle(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetCircle(
+        return creation_write(lambda: model.PropFrame.SetCircle(
             self.name, self.material, self.outer_diameter,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetCircle")
     
     def _create_pipe(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetPipe(
+        return creation_write(lambda: model.PropFrame.SetPipe(
             self.name, self.material, self.outer_diameter, self.wall_thickness,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetPipe")
 
     def _create_box(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetTube_1(
+        return creation_write(lambda: model.PropFrame.SetTube_1(
             self.name, self.material, self.height, self.width,
-            self.flange_thickness, self.web_thickness, self.flange_thickness,
+            self.flange_thickness, self.web_thickness, self.fillet_radius,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetTube_1")
     
     def _create_isection(self, model) -> int:
         t2b = self.bottom_flange_width or self.width
         tfb = self.bottom_flange_thickness or self.flange_thickness
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetISection_1(
+        return creation_write(lambda: model.PropFrame.SetISection_1(
             self.name, self.material, self.height, self.width,
             self.flange_thickness, self.web_thickness, t2b, tfb, self.fillet_radius,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetISection_1")
 
     def _create_angle(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetAngle_1(
+        return creation_write(lambda: model.PropFrame.SetAngle_1(
             self.name, self.material, self.height, self.width,
             self.flange_thickness, self.web_thickness, self.fillet_radius,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetAngle_1")
 
     def _create_channel(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetChannel_2(
+        return creation_write(lambda: model.PropFrame.SetChannel_2(
             self.name, self.material, self.height, self.width,
             self.flange_thickness, self.web_thickness, self.fillet_radius, self.mirror_about_2,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetChannel_2")
 
     def _create_tee(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetTee_1(
+        return creation_write(lambda: model.PropFrame.SetTee_1(
             self.name, self.material, self.height, self.width,
             self.flange_thickness, self.web_thickness, self.fillet_radius, self.mirror_about_3,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetTee_1")
 
     def _create_dbl_angle(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetDblAngle_2(
+        return creation_write(lambda: model.PropFrame.SetDblAngle_2(
             self.name, self.material, self.height, self.width,
             self.flange_thickness, self.web_thickness, self.back_to_back_distance, self.fillet_radius,
             self.mirror_about_3, self.color, self.notes, self.guid or ""), context="PropFrame.SetDblAngle_2")
 
     def _create_dbl_channel(self, model) -> int:
         invalidate_table_metadata(model)
-        return com_ret(model.PropFrame.SetDblChannel_1(
+        return creation_write(lambda: model.PropFrame.SetDblChannel_1(
             self.name, self.material, self.height, self.width,
             self.flange_thickness, self.web_thickness, self.back_to_back_distance, self.fillet_radius,
             self.color, self.notes, self.guid or ""), context="PropFrame.SetDblChannel_1")
@@ -667,7 +482,7 @@ class FrameSection:
             from PySap2000.exceptions import SectionError
             raise SectionError("Nonprismatic sections must define `np_start_secs` and `np_end_secs`")
         invalidate_table_metadata(model)
-        return checked_result(model.PropFrame.SetNonPrismatic(
+        return creation_write(lambda: model.PropFrame.SetNonPrismatic(
             self.name, self.np_num_segments,
             self.np_start_secs, self.np_end_secs,
             self.np_lengths, self.np_length_types,

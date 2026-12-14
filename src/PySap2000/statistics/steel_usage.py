@@ -8,12 +8,12 @@ Provides model-level steel-usage statistics with support for:
 - Compute a selected frame subset
 
 Formula:
-- total = Σ(frame.weight) (kg)
+- total = Σ(frame.weight) (kg) for frames assigned MaterialType.STEEL
 - frame.weight = weight_per_meter × length (kg)
 - weight_per_meter = area × density (kg/m)
 
 Usage:
-    from statistics import SteelUsage, get_steel_usage
+    from PySap2000.statistics import SteelUsage, get_steel_usage
     
     # Method 1: use the convenience function
     total = get_steel_usage(model)
@@ -32,16 +32,18 @@ Usage:
     usage = SteelUsage.calculate(model, frame_names=["1", "2", "3"])
 """
 
-from PySap2000.com_helper import propagate_com_error
+from typing import Dict, Optional, Union
 
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Union
+from PySap2000.contracts import model_operation
+from PySap2000.structure_core import MaterialType
+
+from .frame_mass import FrameMass, NameFilter
 
 
-@dataclass
-class SteelUsage:
+class SteelUsage(FrameMass):
     """
-    Steel-usage statistics result
+    Mass in kg of frames whose effective material has SAP2000 type STEEL.
+    Cold-formed steel, rebar and tendons have separate native types.
     
     Attributes:
         total: Total steel usage (kg)
@@ -50,17 +52,13 @@ class SteelUsage:
         by_group: Steel usage grouped by SAP2000 group name
     """
     
-    total: float = 0.0
-    by_section: Dict[str, float] = field(default_factory=dict)
-    by_material: Dict[str, float] = field(default_factory=dict)
-    by_group: Dict[str, float] = field(default_factory=dict)
-    
     @classmethod
+    @model_operation(read_only=True, calculations=('mass_kg',))
     def calculate(
         cls,
         model,
         group_by: Optional[str] = None,
-        frame_names: Optional[List[str]] = None
+        frame_names: Optional[NameFilter] = None
     ) -> 'SteelUsage':
         """
         Compute steel usage (batch from tables for best speed)
@@ -74,7 +72,7 @@ class SteelUsage:
             `SteelUsage` object
         """
         from ._usage import calculate
-        return calculate(model, "Frame", frame_names, group_by, cls())
+        return calculate(model, "Frame", frame_names, group_by, cls(), material_type=MaterialType.STEEL)
 
     @staticmethod
     def _get_section_material(model, section_name: str) -> str:
@@ -82,45 +80,20 @@ class SteelUsage:
         from ._usage import frame_material
         return frame_material(model, section_name, section_name)
 
-    @staticmethod
-    def _group_by_group_fast(model, frame_data) -> Dict[str, float]:
-        """Group by SAP2000 group"""
-        from PySap2000.group.group import Group
-        
-        result: Dict[str, float] = {}
-        frame_weights = {name: weight for name, _, weight in frame_data}
-        
-        group_names = Group.get_name_list(model)
-        for group_name in group_names:
-            try:
-                group = Group.get_by_name(model, group_name)
-                group_frames = group.get_frames(model)
-                group_weight = sum(
-                    frame_weights.get(fname, 0.0)
-                    for fname in group_frames
-                    if fname in frame_weights
-                )
-                if group_weight > 0:
-                    result[group_name] = group_weight
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="statistics/steel_usage.py")
-                pass
-        
-        return result
 
-
+@model_operation(read_only=True, calculations=("mass_kg",))
 def get_steel_usage(
     model,
     group_by: Optional[str] = None,
-    frame_names: Optional[List[str]] = None
+    frame_names: Optional[NameFilter] = None
 ) -> Union[float, Dict[str, float]]:
     """
-    Convenience function to get steel usage
+    Return mass in kg of frames whose effective material is STEEL.
     
     Args:
         model: SapModel object
         group_by: Grouping mode; `None` returns total, `"section"/"material"/"group"` returns grouped dict
-        frame_names: Frame names to include; `None` means all frames
+        frame_names: A single name or iterable of names. None selects all frames.
         
     Returns:
         - When `group_by=None`, returns total steel usage (`float`)
@@ -141,13 +114,4 @@ def get_steel_usage(
     """
     usage = SteelUsage.calculate(model, group_by=group_by, frame_names=frame_names)
     
-    if group_by is None:
-        return usage.total
-    elif group_by == "section":
-        return usage.by_section
-    elif group_by == "material":
-        return usage.by_material
-    elif group_by == "group":
-        return usage.by_group
-    else:
-        return usage.total
+    return usage.total if group_by is None else getattr(usage, "by_" + group_by)

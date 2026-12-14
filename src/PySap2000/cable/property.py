@@ -24,7 +24,7 @@ Usage:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import com_ret, read_name_list, required_values, text, valid_numbers
 
 from typing import Tuple
 from .modifier import CableItemType
@@ -81,8 +81,8 @@ def get_cable_section(model, cable_name: str) -> str:
     Returns:
         Section name
     """
-    result = model.CableObj.GetProperty(str(cable_name))
-    return com_data(result, 0, "") or ""
+    name = str(cable_name)
+    return required_values("CableObj.GetProperty", name, lambda: model.CableObj.GetProperty(name), text)[0]
 
 
 
@@ -101,12 +101,7 @@ def get_cable_section_list(model) -> list:
         for name in sections:
             print(name)
     """
-    result = model.PropCable.GetNameList(0, [])
-    ret = com_ret(result)
-    if ret == 0:
-        names = com_data(result, 1)
-        return list(names) if names else []
-    return []
+    return read_name_list(model, "PropCable")
 
 
 # =============================================================================
@@ -166,8 +161,8 @@ def get_cable_material_overwrite(model, cable_name: str) -> str:
         else:
             print("Using the material defined by the section")
     """
-    result = model.CableObj.GetMaterialOverwrite(str(cable_name))
-    return com_data(result, 0, "") or ""
+    name = str(cable_name)
+    return required_values("CableObj.GetMaterialOverwrite", name, lambda: model.CableObj.GetMaterialOverwrite(name), text)[0]
 
 
 # =============================================================================
@@ -222,9 +217,5 @@ def get_cable_material_temp(model, cable_name: str) -> Tuple[float, str]:
         temp, pattern = get_cable_material_temp(model, "1")
         print(f"Temperature: {temp}, Pattern: {pattern}")
     """
-    result = model.CableObj.GetMatTemp(str(cable_name))
-    temp = com_data(result, 0)
-    pattern = com_data(result, 1)
-    if temp is not None:
-        return (temp, pattern or "")
-    return (0.0, "")
+    name = str(cable_name)
+    return required_values("CableObj.GetMatTemp", name, lambda: model.CableObj.GetMatTemp(name), valid_numbers, text)

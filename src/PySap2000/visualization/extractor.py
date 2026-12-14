@@ -40,13 +40,17 @@ def _model_identity(model):
     return "sap2000:session:{}:{}".format(os.getpid(), id(model))
 
 
-def extract_scene(model, *, group: Union[str, None] = None, include_loads: bool = False, include_results: bool = False, source_id: str = "", kinds=None) -> Scene3D:
+def extract_scene(model, *, group: Union[str, None] = None, include_loads: bool = False, include_results: bool = False, source_id: str = "", kinds=None, progress=None) -> Scene3D:
     """Extract a normalized, immutable scene; loads/results remain excluded.
 
     ``metadata.issues`` records missing objects and incomplete properties by
     name and reason. ``metadata.complete`` is false whenever any read failed.
     ``kinds`` limits object-category reads while retaining nodes for connectivity.
+    ``progress(stage, completed, total)`` optionally reports extraction progress.
     """
+    from PySap2000.utils.progress import progress_reporter
+    reporter = progress_reporter(progress)
+    progress_options = {"progress": reporter} if progress is not None else {}
     started = perf_counter()
     requested = _SCENE_KINDS if kinds is None else frozenset(kinds)
     if not requested <= _SCENE_KINDS:
@@ -54,18 +58,21 @@ def extract_scene(model, *, group: Union[str, None] = None, include_loads: bool 
     if include_loads or include_results:
         raise NotImplementedError("Scene load/result extraction is not implemented; use the loads/results APIs")
     model_id = source_id or _model_identity(model)
+    reporter("Reading SAP2000 model geometry")
     with _standard_units(model), ModelSnapshot(model, group=group) as snapshot:
         extractor = ModelExtractor(model, unit_scale=1.0)
         member_kinds = tuple(kind for kind in ("frame", "cable") if kind in requested)
-        geometry = extractor._extract_snapshot(snapshot, member_kinds)
-        nodes = tuple(SceneNode(name, *xyz, groups=snapshot.groups("point", name) if "point" in requested else ()) for name, xyz in snapshot.points.items())
+        geometry = extractor._extract_snapshot(snapshot, member_kinds, **progress_options)
+        reporter("Reading SAP2000 joint coordinates")
+        nodes = tuple(SceneNode(name, *xyz, groups=snapshot.groups("point", name) if "point" in requested else ())
+                      for name, xyz in reporter.items("Preparing scene points", snapshot.points.items()))
         frames = []
         catalog = {}
         # Geometry and scene share the same typed connectivity. In particular,
         # cable endpoints never go through FrameObj, even when names coincide.
         connectivity = {kind: snapshot.connectivity(kind) for kind in member_kinds}
         from PySap2000.geometry.element_geometry import CableElement3D
-        for element in geometry.elements:
+        for element in reporter.items("Reading member groups and axes", geometry.elements):
             kind = "cable" if isinstance(element, CableElement3D) else "frame"
             start, end = connectivity[kind][element.name]
             frames.append(SceneFrame(
@@ -92,13 +99,15 @@ def extract_scene(model, *, group: Union[str, None] = None, include_loads: bool 
             name if section_counts[name] == 1 else (kind, name): section
             for (kind, name), section in catalog.items()
         }
+        if "area" in requested:
+            reporter("Reading SAP2000 area connectivity")
         areas = tuple(
             SceneArea(name, points, snapshot.section_name("area", name),
                       next(iter(snapshot.groups("area", name)), ""), snapshot.local_axis("area", name), groups=snapshot.groups("area",name))
-            for name, points in (snapshot.connectivity("area").items() if "area" in requested else ())
+            for name, points in (reporter.items("Reading SAP2000 areas", snapshot.connectivity("area").items()) if "area" in requested else ())
         )
         restraints = []
-        for name in (snapshot.points if "restraint" in requested else ()):
+        for name in (reporter.items("Reading SAP2000 restraints", snapshot.points) if "restraint" in requested else ()):
             values = snapshot.restraint(name)
             if values and any(values):
                 restraints.append(SceneRestraint(name, *values, local_axes=snapshot.coordinate_axes("point", name)))

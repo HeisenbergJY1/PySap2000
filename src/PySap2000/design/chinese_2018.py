@@ -11,7 +11,7 @@ from PySap2000._mutation import invalidate_table_metadata
 from enum import IntEnum
 from typing import Any, Union
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import com_ret, required_values, valid_numbers
 
 
 class Chinese2018UnsupportedError(RuntimeError):
@@ -65,8 +65,9 @@ def get_chinese_2018_supported_settings() -> dict[str, str]:
 
 def get_chinese_2018_preference(model: Any, item: Union[PreferenceItem, int]) -> float:
     """Read one Chinese 2018 steel-design preference."""
-    result = _api(model).GetPreference(int(item), 0.0)
-    return float(com_data(result, 0, 0.0))
+    api = _api(model)
+    return required_values("DesignSteel.Chinese_2018.GetPreference", int(item),
+                           lambda: api.GetPreference(int(item), 0.0), valid_numbers)[0]
 
 
 def set_chinese_2018_preference(model: Any, item: Union[PreferenceItem, int], value: float) -> int:

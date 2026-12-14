@@ -16,10 +16,20 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import (
+    boolean,
+    checked_result,
+    com_ret,
+    integer,
+    optional_text,
+    required_values,
+    text,
+    valid_numbers,
+    vector,
+)
 
 
-from typing import Optional, List
+from typing import List
 from .enums import LinkItemType
 from .data_classes import LinkLocalAxesData, LinkLocalAxesAdvancedData
 
@@ -55,7 +65,7 @@ def set_link_local_axes(
 def get_link_local_axes(
     model,
     link_name: str
-) -> Optional[LinkLocalAxesData]:
+) -> LinkLocalAxesData:
     """
     Get the local-axis rotation angle of a link object.
     
@@ -64,26 +74,17 @@ def get_link_local_axes(
         link_name: Link object name
     
     Returns:
-        `LinkLocalAxesData`, or `None` if the query fails.
+        `LinkLocalAxesData`.
     
     Example:
         axes = get_link_local_axes(model, "1")
         if axes:
             print(f"Local-axis angle: {axes.angle} deg")
     """
-    try:
-        result = model.LinkObj.GetLocalAxes(str(link_name), 0.0, False)
-        angle = com_data(result, 0)
-        if angle is not None:
-            return LinkLocalAxesData(
-                link_name=str(link_name),
-                angle=angle,
-                advanced=com_data(result, 1, False)
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="link/local_axes.py")
-        pass
-    return None
+    name = str(link_name)
+    angle, advanced = required_values("LinkObj.GetLocalAxes", name,
+                                      lambda: model.LinkObj.GetLocalAxes(name, 0.0, False), valid_numbers, boolean)
+    return LinkLocalAxesData(link_name=name, angle=angle, advanced=advanced)
 
 
 
@@ -154,7 +155,7 @@ def set_link_local_axes_advanced(
 def get_link_local_axes_advanced(
     model,
     link_name: str
-) -> Optional[LinkLocalAxesAdvancedData]:
+) -> LinkLocalAxesAdvancedData:
     """
     Get advanced local-axis settings for a link object.
     
@@ -163,46 +164,29 @@ def get_link_local_axes_advanced(
         link_name: Link object name
     
     Returns:
-        `LinkLocalAxesAdvancedData`, or `None` if the query fails.
+        `LinkLocalAxesAdvancedData`.
     
     Example:
         axes = get_link_local_axes_advanced(model, "1")
         if axes and axes.active:
             print(f"Advanced local axes enabled, axis vector option: {axes.ax_vect_opt}")
     """
-    try:
-        result = model.LinkObj.GetLocalAxesAdvanced(
-            str(link_name), False, 0, "", [], [], [], 0, 0, "", [], [], []
-        )
-        
-        active = com_data(result, 0)
-        if active is not None:
-            return LinkLocalAxesAdvancedData(
-                link_name=str(link_name),
-                active=com_data(result, 0, False),
-                ax_vect_opt=com_data(result, 1, 0),
-                ax_csys=com_data(result, 2) or "Global",
-                ax_dir=list(com_data(result, 3)) if com_data(result, 3) else [0, 0],
-                ax_pt=list(com_data(result, 4)) if com_data(result, 4) else ["", ""],
-                ax_vect=list(com_data(result, 5)) if com_data(result, 5) else [0.0, 0.0, 0.0],
-                plane2=com_data(result, 6, 0),
-                pl_vect_opt=com_data(result, 7, 0),
-                pl_csys=com_data(result, 8) or "Global",
-                pl_dir=list(com_data(result, 9)) if com_data(result, 9) else [0, 0],
-                pl_pt=list(com_data(result, 10)) if com_data(result, 10) else ["", ""],
-                pl_vect=list(com_data(result, 11)) if com_data(result, 11) else [0.0, 0.0, 0.0]
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="link/local_axes.py")
-        pass
-    return None
+    name = str(link_name)
+    v = required_values(
+        "LinkObj.GetLocalAxesAdvanced", name,
+        lambda: model.LinkObj.GetLocalAxesAdvanced(name, False, 0, '', [], [], [], 0, 0, '', [], [], []),
+        boolean, integer, text, vector(2, integer), vector(2, optional_text), vector(3),
+        integer, integer, text, vector(2, integer), vector(2, optional_text), vector(3),
+    )
+    return LinkLocalAxesAdvancedData(name, *v[:3], list(v[3]), list(v[4]), list(v[5]),
+                                     *v[6:9], list(v[9]), list(v[10]), list(v[11]))
 
 
 def get_link_transformation_matrix(
     model,
     link_name: str,
     is_global: bool = True
-) -> Optional[List[float]]:
+) -> List[float]:
     """
     Get the transformation matrix of a link object.
 
@@ -214,19 +198,14 @@ def get_link_transformation_matrix(
         is_global: `True` for the global coordinate system, `False` for the current system
     
     Returns:
-        List of 9 floats in row-major order, or `None` if the query fails.
+        List of 9 floats in row-major order.
     
     Example:
         matrix = get_link_transformation_matrix(model, "1")
         if matrix:
             print(f"Local-1 axis direction: {matrix[0:3]}")
     """
-    try:
-        result = model.LinkObj.GetTransformationMatrix(str(link_name), [], is_global)
-        values = com_data(result, 0)
-        if values:
-            return list(values)[:9]
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="link/local_axes.py")
-        pass
-    return None
+    name = str(link_name)
+    values, = required_values("LinkObj.GetTransformationMatrix", name,
+                              lambda: model.LinkObj.GetTransformationMatrix(name, [0.0] * 9, is_global), vector(9))
+    return list(values)

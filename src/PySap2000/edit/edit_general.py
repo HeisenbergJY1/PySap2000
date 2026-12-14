@@ -1,5 +1,6 @@
 """General edits with native SAP2000 argument and output layouts."""
 
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
 
 from PySap2000.com_helper import com_ret
@@ -8,10 +9,8 @@ from typing import List
 
 
 def _selected_names(model, kind):
-    result = model.SelectObj.GetSelected(0, [], [])
-    if com_ret(result, context="SelectObj.GetSelected"):
-        return []
-    return [name for typ, name in zip(result[1], result[2]) if typ == kind]
+    from PySap2000.selection.select import get_selected_raw
+    return [name for code, name in get_selected_raw(model) if code == kind]
 
 
 def _names(result, context, index=1, created_before=()):
@@ -56,13 +55,13 @@ def extrude_area_to_solid_linear_normal(
     section="Default",
 ) -> List[str]:
     """Extrude selected areas by a total normal thickness in equal increments."""
-    from PySap2000.utils.validation import validate_count, validate_coordinate, validate_object_name
+    from PySap2000.utils.validation import validate_count, validate_coordinate
     validate_count(num_solid, "num_solid")
     validate_coordinate(thickness, "thickness")
     if names is not None:
         if isinstance(names, (str, bytes)):
             raise TypeError("names must be a sequence of object names")
-        names = [validate_object_name(name) for name in names]
+        names = normalize_names(names)
     if num_solid <= 0:
         raise ValueError("num_solid must be positive")
     output = []
@@ -98,7 +97,7 @@ def extrude_area_to_solid_linear_user(
     section="Default",
 ) -> List[str]:
     """Extrude selected areas by the specified increment vector."""
-    from PySap2000.utils.validation import validate_count, validate_coordinate, validate_object_name
+    from PySap2000.utils.validation import validate_count, validate_coordinate
     validate_count(num_solid, "num_solid")
     validate_coordinate(dx, "dx")
     validate_coordinate(dy, "dy")
@@ -106,7 +105,7 @@ def extrude_area_to_solid_linear_user(
     if names is not None:
         if isinstance(names, (str, bytes)):
             raise TypeError("names must be a sequence of object names")
-        names = [validate_object_name(name) for name in names]
+        names = normalize_names(names)
     output = []
     for name in _selected_names(model, 5) if names is None else names:
         invalidate_table_metadata(model)
@@ -136,7 +135,7 @@ def extrude_area_to_solid_radial(
     section="Default",
 ) -> List[str]:
     """Extrude areas about a global coordinate axis in equal angular increments."""
-    from PySap2000.utils.validation import validate_count, validate_coordinate, validate_object_name
+    from PySap2000.utils.validation import validate_count, validate_coordinate
     validate_count(num_solid, "num_solid")
     validate_coordinate(total_angle, "total_angle")
     validate_coordinate(x, "x")
@@ -148,7 +147,7 @@ def extrude_area_to_solid_radial(
     if names is not None:
         if isinstance(names, (str, bytes)):
             raise TypeError("names must be a sequence of object names")
-        names = [validate_object_name(name) for name in names]
+        names = normalize_names(names)
     if num_solid <= 0:
         raise ValueError("num_solid must be positive")
     axis, sign = _axis(rx, ry, rz)
@@ -186,7 +185,7 @@ def extrude_frame_to_area_linear(
     section="Default",
 ) -> List[str]:
     """Extrude selected frames into area strips."""
-    from PySap2000.utils.validation import validate_count, validate_coordinate, validate_object_name
+    from PySap2000.utils.validation import validate_count, validate_coordinate
     validate_count(num_area, "num_area")
     validate_coordinate(dx, "dx")
     validate_coordinate(dy, "dy")
@@ -194,7 +193,7 @@ def extrude_frame_to_area_linear(
     if names is not None:
         if isinstance(names, (str, bytes)):
             raise TypeError("names must be a sequence of object names")
-        names = [validate_object_name(name) for name in names]
+        names = normalize_names(names)
     output = []
     for name in _selected_names(model, 2) if names is None else names:
         invalidate_table_metadata(model)
@@ -224,7 +223,7 @@ def extrude_frame_to_area_radial(
     section="Default",
 ) -> List[str]:
     """Extrude frames about a global coordinate axis."""
-    from PySap2000.utils.validation import validate_count, validate_coordinate, validate_object_name
+    from PySap2000.utils.validation import validate_count, validate_coordinate
     validate_count(num_area, "num_area")
     validate_coordinate(total_angle, "total_angle")
     validate_coordinate(x, "x")
@@ -236,7 +235,7 @@ def extrude_frame_to_area_radial(
     if names is not None:
         if isinstance(names, (str, bytes)):
             raise TypeError("names must be a sequence of object names")
-        names = [validate_object_name(name) for name in names]
+        names = normalize_names(names)
     if num_area <= 0:
         raise ValueError("num_area must be positive")
     axis, sign = _axis(rx, ry, rz)
@@ -275,7 +274,7 @@ def extrude_point_to_frame_linear(
     section="Default",
 ) -> List[str]:
     """Extrude selected points into frame chains."""
-    from PySap2000.utils.validation import validate_count, validate_coordinate, validate_object_name
+    from PySap2000.utils.validation import validate_count, validate_coordinate
     validate_count(num_frame, "num_frame")
     validate_coordinate(dx, "dx")
     validate_coordinate(dy, "dy")
@@ -283,7 +282,7 @@ def extrude_point_to_frame_linear(
     if names is not None:
         if isinstance(names, (str, bytes)):
             raise TypeError("names must be a sequence of object names")
-        names = [validate_object_name(name) for name in names]
+        names = normalize_names(names)
     if delete_original:
         raise ValueError(
             "Native point extrusion does not support deleting the original point"
@@ -317,7 +316,7 @@ def extrude_point_to_frame_radial(
     section="Default",
 ) -> List[str]:
     """Extrude points about a global axis; arbitrary axes are not supported by SAP."""
-    from PySap2000.utils.validation import validate_count, validate_coordinate, validate_object_name
+    from PySap2000.utils.validation import validate_count, validate_coordinate
     validate_count(num_frame, "num_frame")
     validate_coordinate(total_angle, "total_angle")
     validate_coordinate(x, "x")
@@ -329,7 +328,7 @@ def extrude_point_to_frame_radial(
     if names is not None:
         if isinstance(names, (str, bytes)):
             raise TypeError("names must be a sequence of object names")
-        names = [validate_object_name(name) for name in names]
+        names = normalize_names(names)
     if delete_original or num_frame <= 0:
         raise ValueError("Use a positive frame count and preserve original points")
     axis, sign = _axis(rx, ry, rz)

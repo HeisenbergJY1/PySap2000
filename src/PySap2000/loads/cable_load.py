@@ -19,7 +19,8 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_rows, valid_name, valid_numbers
+from ._validation import integer, text_value
 
 
 from dataclasses import dataclass
@@ -169,32 +170,15 @@ def get_cable_load_distributed(
     Returns:
         List of CableLoadDistributedData
     """
-    loads = []
-    try:
-        result = model.CableObj.GetLoadDistributed(
-            str(cable_name), 0, [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            cable_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            my_types = com_data(result, 3)
-            csys_list = com_data(result, 4)
-            dirs = com_data(result, 5)
-            vals = com_data(result, 6)
-            for i in range(num_items):
-                loads.append(CableLoadDistributedData(
-                    cable_name=cable_names[i] if cable_names else str(cable_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    load_type=my_types[i] if my_types else 1,
-                    direction=dirs[i] if dirs else 10,
-                    value=vals[i] if vals else 0.0,
-                    csys=csys_list[i] if csys_list else "Global"
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/cable_load.py")
-        pass
-    return loads
+    return required_rows(
+        "CableObj.GetLoadDistributed",
+        str(cable_name),
+        lambda: model.CableObj.GetLoadDistributed(str(cable_name), 0, [], [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, integer, valid_name, integer, valid_numbers),
+        lambda name, pattern, kind, csys, direction, value: CableLoadDistributedData(
+            cable_name=name, load_pattern=pattern, load_type=kind, csys=csys, direction=direction, value=value
+        ),
+    )
 
 
 def delete_cable_load_distributed(
@@ -256,10 +240,15 @@ def set_cable_load_temperature(
 
 def get_cable_load_temperature(model, cable_name: str, item_type: CableLoadItemType = CableLoadItemType.OBJECT) -> List[CableLoadTemperatureData]:
     """Read temperature values; the cable API has no load-type output column."""
-    from PySap2000.results._validation import result_count
-    result = model.CableObj.GetLoadTemperature(str(cable_name), 0, [], [], [], [], int(item_type))
-    count = result_count(result, context="CableObj.GetLoadTemperature", array_indices=range(1, 5))
-    return [CableLoadTemperatureData(cable_name=result[1][i], load_pattern=result[2][i], value=result[3][i], pattern_name=result[4][i]) for i in range(count)]
+    return required_rows(
+        "CableObj.GetLoadTemperature",
+        str(cable_name),
+        lambda: model.CableObj.GetLoadTemperature(str(cable_name), 0, [], [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_numbers, text_value),
+        lambda name, pattern, value, joint_pattern: CableLoadTemperatureData(
+            cable_name=name, load_pattern=pattern, value=value, pattern_name=joint_pattern
+        ),
+    )
 
 
 def delete_cable_load_temperature(
@@ -322,10 +311,15 @@ def set_cable_load_strain(
 
 def get_cable_load_strain(model, cable_name: str, item_type: CableLoadItemType = CableLoadItemType.OBJECT) -> List[CableLoadStrainData]:
     """Read axial strain values using the native parallel array layout."""
-    from PySap2000.results._validation import result_count
-    result = model.CableObj.GetLoadStrain(str(cable_name), 0, [], [], [], [], int(item_type))
-    count = result_count(result, context="CableObj.GetLoadStrain", array_indices=range(1, 5))
-    return [CableLoadStrainData(cable_name=result[1][i], load_pattern=result[2][i], value=result[3][i], pattern_name=result[4][i]) for i in range(count)]
+    return required_rows(
+        "CableObj.GetLoadStrain",
+        str(cable_name),
+        lambda: model.CableObj.GetLoadStrain(str(cable_name), 0, [], [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_numbers, text_value),
+        lambda name, pattern, value, joint_pattern: CableLoadStrainData(
+            cable_name=name, load_pattern=pattern, value=value, pattern_name=joint_pattern
+        ),
+    )
 
 
 def delete_cable_load_strain(
@@ -399,26 +393,15 @@ def get_cable_load_deformation(
     Returns:
         List of CableLoadDeformationData
     """
-    loads = []
-    try:
-        result = model.CableObj.GetLoadDeformation(
-            str(cable_name), 0, [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            cable_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            values = com_data(result, 3)
-            for i in range(num_items):
-                loads.append(CableLoadDeformationData(
-                    cable_name=cable_names[i] if cable_names else str(cable_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    value=values[i] if values else 0.0
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/cable_load.py")
-        pass
-    return loads
+    return required_rows(
+        "CableObj.GetLoadDeformation",
+        str(cable_name),
+        lambda: model.CableObj.GetLoadDeformation(str(cable_name), 0, [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_numbers),
+        lambda name, pattern, value: CableLoadDeformationData(
+            cable_name=name, load_pattern=pattern, value=value
+        ),
+    )
 
 
 def delete_cable_load_deformation(
@@ -495,32 +478,15 @@ def get_cable_load_gravity(
     Returns:
         List of CableLoadGravityData
     """
-    loads = []
-    try:
-        result = model.CableObj.GetLoadGravity(
-            str(cable_name), 0, [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            cable_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            csys_list = com_data(result, 3)
-            x_list = com_data(result, 4)
-            y_list = com_data(result, 5)
-            z_list = com_data(result, 6)
-            for i in range(num_items):
-                loads.append(CableLoadGravityData(
-                    cable_name=cable_names[i] if cable_names else str(cable_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    x=x_list[i] if x_list else 0.0,
-                    y=y_list[i] if y_list else 0.0,
-                    z=z_list[i] if z_list else 0.0,
-                    csys=csys_list[i] if csys_list else "Global"
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/cable_load.py")
-        pass
-    return loads
+    return required_rows(
+        "CableObj.GetLoadGravity",
+        str(cable_name),
+        lambda: model.CableObj.GetLoadGravity(str(cable_name), 0, [], [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_name, valid_numbers, valid_numbers, valid_numbers),
+        lambda name, pattern, csys, x, y, z: CableLoadGravityData(
+            cable_name=name, load_pattern=pattern, csys=csys, x=x, y=y, z=z
+        ),
+    )
 
 
 def delete_cable_load_gravity(
@@ -594,28 +560,15 @@ def get_cable_load_target_force(
     Returns:
         List of CableLoadTargetForceData
     """
-    loads = []
-    try:
-        result = model.CableObj.GetLoadTargetForce(
-            str(cable_name), 0, [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            cable_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            p_list = com_data(result, 3)
-            rd_list = com_data(result, 4)
-            for i in range(num_items):
-                loads.append(CableLoadTargetForceData(
-                    cable_name=cable_names[i] if cable_names else str(cable_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    p=p_list[i] if p_list else 0.0,
-                    rd=rd_list[i] if rd_list else 0.5
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/cable_load.py")
-        pass
-    return loads
+    return required_rows(
+        "CableObj.GetLoadTargetForce",
+        str(cable_name),
+        lambda: model.CableObj.GetLoadTargetForce(str(cable_name), 0, [], [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_numbers, valid_numbers),
+        lambda name, pattern, p, rd: CableLoadTargetForceData(
+            cable_name=name, load_pattern=pattern, p=p, rd=rd
+        ),
+    )
 
 
 def delete_cable_load_target_force(

@@ -9,10 +9,10 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, read_groups
 
 
-from typing import List, Optional
+from typing import List
 from .modifier import CableItemType
 
 
@@ -62,13 +62,4 @@ def get_cable_groups(model, cable_name: str) -> List[str]:
         groups = get_cable_groups(model, "1")
         print(f"Cable 1 belongs to: {groups}")
     """
-    try:
-        result = model.CableObj.GetGroupAssign(str(cable_name), 0, [])
-        count = com_data(result, 0, 0)
-        groups = com_data(result, 1)
-        if count > 0 and groups:
-            return list(groups)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="cable/group.py")
-        pass
-    return []
+    return read_groups(model, "CableObj", cable_name)

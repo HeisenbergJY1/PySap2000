@@ -13,7 +13,7 @@ SAP2000 API:
 from typing import List
 from .enums import ItemTypeElm
 from .data_classes import SolidJointForceResult, SolidStrainResult, SolidStressResult
-from PySap2000.com_helper import com_data
+from PySap2000.com_helper import com_data, native_read
 
 
 def get_solid_joint_force(
@@ -32,14 +32,17 @@ def get_solid_joint_force(
     Returns:
         List of `SolidJointForceResult`.
     """
-    result = model.Results.SolidJointForce(
+    result = native_read("Results.SolidJointForce", name, lambda: model.Results.SolidJointForce(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.SolidJointForce", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+    num = result_count(
+        result, context="Results.SolidJointForce", array_indices=range(1, 13),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -57,18 +60,18 @@ def get_solid_joint_force(
         
         return [
             SolidJointForceResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                f1=f1[i] if f1 else 0.0,
-                f2=f2[i] if f2 else 0.0,
-                f3=f3[i] if f3 else 0.0,
-                m1=m1[i] if m1 else 0.0,
-                m2=m2[i] if m2 else 0.0,
-                m3=m3[i] if m3 else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                f1=f1[i],
+                f2=f2[i],
+                f3=f3[i],
+                m1=m1[i],
+                m2=m2[i],
+                m3=m3[i],
             )
             for i in range(num)
         ]
@@ -91,16 +94,19 @@ def get_solid_strain(
     Returns:
         List of `SolidStrainResult`.
     """
-    result = model.Results.SolidStrain(
+    result = native_read("Results.SolidStrain", name, lambda: model.Results.SolidStrain(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], [],
         [], [], [], [],
         [], [], [], [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.SolidStrain", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25))
+    num = result_count(
+        result, context="Results.SolidStrain", array_indices=range(1, 26),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -131,31 +137,31 @@ def get_solid_strain(
         
         return [
             SolidStrainResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                e11=e11[i] if e11 else 0.0,
-                e22=e22[i] if e22 else 0.0,
-                e33=e33[i] if e33 else 0.0,
-                g12=g12[i] if g12 else 0.0,
-                g13=g13[i] if g13 else 0.0,
-                g23=g23[i] if g23 else 0.0,
-                e_max=e_max[i] if e_max else 0.0,
-                e_mid=e_mid[i] if e_mid else 0.0,
-                e_min=e_min[i] if e_min else 0.0,
-                e_vm=e_vm[i] if e_vm else 0.0,
-                dir_cos_max1=dir_cos_max1[i] if dir_cos_max1 else 0.0,
-                dir_cos_max2=dir_cos_max2[i] if dir_cos_max2 else 0.0,
-                dir_cos_max3=dir_cos_max3[i] if dir_cos_max3 else 0.0,
-                dir_cos_mid1=dir_cos_mid1[i] if dir_cos_mid1 else 0.0,
-                dir_cos_mid2=dir_cos_mid2[i] if dir_cos_mid2 else 0.0,
-                dir_cos_mid3=dir_cos_mid3[i] if dir_cos_mid3 else 0.0,
-                dir_cos_min1=dir_cos_min1[i] if dir_cos_min1 else 0.0,
-                dir_cos_min2=dir_cos_min2[i] if dir_cos_min2 else 0.0,
-                dir_cos_min3=dir_cos_min3[i] if dir_cos_min3 else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                e11=e11[i],
+                e22=e22[i],
+                e33=e33[i],
+                g12=g12[i],
+                g13=g13[i],
+                g23=g23[i],
+                e_max=e_max[i],
+                e_mid=e_mid[i],
+                e_min=e_min[i],
+                e_vm=e_vm[i],
+                dir_cos_max1=dir_cos_max1[i],
+                dir_cos_max2=dir_cos_max2[i],
+                dir_cos_max3=dir_cos_max3[i],
+                dir_cos_mid1=dir_cos_mid1[i],
+                dir_cos_mid2=dir_cos_mid2[i],
+                dir_cos_mid3=dir_cos_mid3[i],
+                dir_cos_min1=dir_cos_min1[i],
+                dir_cos_min2=dir_cos_min2[i],
+                dir_cos_min3=dir_cos_min3[i],
             )
             for i in range(num)
         ]
@@ -178,16 +184,19 @@ def get_solid_stress(
     Returns:
         List of `SolidStressResult`.
     """
-    result = model.Results.SolidStress(
+    result = native_read("Results.SolidStress", name, lambda: model.Results.SolidStress(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], [],
         [], [], [], [],
         [], [], [], [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.SolidStress", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25))
+    num = result_count(
+        result, context="Results.SolidStress", array_indices=range(1, 26),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -218,31 +227,31 @@ def get_solid_stress(
         
         return [
             SolidStressResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                s11=s11[i] if s11 else 0.0,
-                s22=s22[i] if s22 else 0.0,
-                s33=s33[i] if s33 else 0.0,
-                s12=s12[i] if s12 else 0.0,
-                s13=s13[i] if s13 else 0.0,
-                s23=s23[i] if s23 else 0.0,
-                s_max=s_max[i] if s_max else 0.0,
-                s_mid=s_mid[i] if s_mid else 0.0,
-                s_min=s_min[i] if s_min else 0.0,
-                s_vm=s_vm[i] if s_vm else 0.0,
-                dir_cos_max1=dir_cos_max1[i] if dir_cos_max1 else 0.0,
-                dir_cos_max2=dir_cos_max2[i] if dir_cos_max2 else 0.0,
-                dir_cos_max3=dir_cos_max3[i] if dir_cos_max3 else 0.0,
-                dir_cos_mid1=dir_cos_mid1[i] if dir_cos_mid1 else 0.0,
-                dir_cos_mid2=dir_cos_mid2[i] if dir_cos_mid2 else 0.0,
-                dir_cos_mid3=dir_cos_mid3[i] if dir_cos_mid3 else 0.0,
-                dir_cos_min1=dir_cos_min1[i] if dir_cos_min1 else 0.0,
-                dir_cos_min2=dir_cos_min2[i] if dir_cos_min2 else 0.0,
-                dir_cos_min3=dir_cos_min3[i] if dir_cos_min3 else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                s11=s11[i],
+                s22=s22[i],
+                s33=s33[i],
+                s12=s12[i],
+                s13=s13[i],
+                s23=s23[i],
+                s_max=s_max[i],
+                s_mid=s_mid[i],
+                s_min=s_min[i],
+                s_vm=s_vm[i],
+                dir_cos_max1=dir_cos_max1[i],
+                dir_cos_max2=dir_cos_max2[i],
+                dir_cos_max3=dir_cos_max3[i],
+                dir_cos_mid1=dir_cos_mid1[i],
+                dir_cos_mid2=dir_cos_mid2[i],
+                dir_cos_mid3=dir_cos_mid3[i],
+                dir_cos_min1=dir_cos_min1[i],
+                dir_cos_min2=dir_cos_min2[i],
+                dir_cos_min3=dir_cos_min3[i],
             )
             for i in range(num)
         ]

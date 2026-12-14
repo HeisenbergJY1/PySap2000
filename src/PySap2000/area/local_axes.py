@@ -7,10 +7,21 @@ Wraps SAP2000 `AreaObj` local-axis APIs.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import (
+    boolean,
+    checked_result,
+    com_ret,
+    integer,
+    optional_text,
+    required_fields,
+    required_values,
+    text,
+    valid_numbers,
+    vector,
+)
 
 
-from typing import Optional, List, Tuple
+from typing import List, Tuple
 
 from .enums import PlaneRefVectorOption, ItemType
 from .data_classes import AreaLocalAxesData, AreaLocalAxesAdvancedData
@@ -45,7 +56,7 @@ def set_area_local_axes(
 def get_area_local_axes(
     model,
     area_name: str
-) -> Optional[AreaLocalAxesData]:
+) -> AreaLocalAxesData:
     """
     Get the local-axis angle of an area object.
     
@@ -54,26 +65,17 @@ def get_area_local_axes(
         area_name: Area object name
         
     Returns:
-        `AreaLocalAxesData`, or `None` if the query fails.
+        `AreaLocalAxesData`.
         
     Example:
         result = get_area_local_axes(model, "1")
         if result:
             print(f"Angle: {result.angle} deg, advanced: {result.advanced}")
     """
-    try:
-        result = model.AreaObj.GetLocalAxes(str(area_name), 0.0, False)
-        angle = com_data(result, 0)
-        if angle is not None:
-            return AreaLocalAxesData(
-                area_name=str(area_name),
-                angle=angle,
-                advanced=com_data(result, 1, False)
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/local_axes.py")
-        pass
-    return None
+    name = str(area_name)
+    angle, advanced = required_values("AreaObj.GetLocalAxes", name,
+                                      lambda: model.AreaObj.GetLocalAxes(name, 0.0, False), valid_numbers, boolean)
+    return AreaLocalAxesData(area_name=name, angle=angle, advanced=advanced)
 
 
 def set_area_local_axes_advanced(
@@ -124,7 +126,7 @@ def set_area_local_axes_advanced(
 def get_area_local_axes_advanced(
     model,
     area_name: str
-) -> Optional[AreaLocalAxesAdvancedData]:
+) -> AreaLocalAxesAdvancedData:
     """
     Get advanced local-axis settings for an area object.
     
@@ -133,46 +135,32 @@ def get_area_local_axes_advanced(
         area_name: Area object name
         
     Returns:
-        `AreaLocalAxesAdvancedData`, or `None` if the query fails.
+        `AreaLocalAxesAdvancedData`.
         
     Example:
         data = get_area_local_axes_advanced(model, "1")
         if data and data.active:
             print(f"Plane: {data.plane2}, option: {data.pl_vect_opt}")
     """
-    try:
-        result = model.AreaObj.GetLocalAxesAdvanced(
-            str(area_name), False, 0, 0, "", [], [], []
-        )
-        ret = com_ret(result)
-        if ret == 0:
-            active = com_data(result, 0, False)
-            plane2 = com_data(result, 1, 31)
-            pl_vect_opt = com_data(result, 2, 1)
-            pl_csys = com_data(result, 3, "Global")
-            pl_dir = com_data(result, 4, [1, 2])
-            pl_pt = com_data(result, 5, ["", ""])
-            pl_vect = com_data(result, 6, [0.0, 0.0, 0.0])
-            return AreaLocalAxesAdvancedData(
-                active=active,
-                plane2=plane2,
-                pl_vect_opt=PlaneRefVectorOption(pl_vect_opt) if pl_vect_opt else PlaneRefVectorOption.COORDINATE_DIRECTION,
-                pl_csys=pl_csys or "Global",
-                pl_dir=tuple(pl_dir) if pl_dir else (1, 2),
-                pl_pt=tuple(pl_pt) if pl_pt else ("", ""),
-                pl_vect=tuple(pl_vect) if pl_vect else (0.0, 0.0, 0.0)
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/local_axes.py")
-        pass
-    return None
+    name = str(area_name)
+    def valid(active, plane, option, csys, directions, points, values):
+        return (boolean(active) and integer(plane) and integer(option) and option in set(PlaneRefVectorOption)
+                and (not active or option != PlaneRefVectorOption.INACTIVE) and text(csys)
+                and vector(2, integer)(directions) and vector(2, optional_text)(points) and vector(3)(values))
+
+    active, plane, option, csys, directions, points, values = required_fields(
+        "AreaObj.GetLocalAxesAdvanced", name,
+        lambda: model.AreaObj.GetLocalAxesAdvanced(name, False, 0, 0, "", [], [], []), 7, validate=valid,
+    )
+    return AreaLocalAxesAdvancedData(active, plane, PlaneRefVectorOption(option), csys,
+                                     tuple(directions), tuple(points), tuple(values))
 
 
 def get_area_transformation_matrix(
     model,
     area_name: str,
     is_global: bool = True
-) -> Optional[List[float]]:
+) -> List[float]:
     """
     Get the transformation matrix of an area object.
 
@@ -186,7 +174,7 @@ def get_area_transformation_matrix(
         
     Returns:
         List of 9 direction-cosine values
-        `[c0, c1, c2, c3, c4, c5, c6, c7, c8]`, or `None` if the query fails.
+        `[c0, c1, c2, c3, c4, c5, c6, c7, c8]`.
         
     Example:
         matrix = get_area_transformation_matrix(model, "1")
@@ -194,13 +182,7 @@ def get_area_transformation_matrix(
             # Matrix form: [GlobalX, GlobalY, GlobalZ] = [c0-c8] * [Local1, Local2, Local3]
             print(f"Transformation matrix: {matrix}")
     """
-    try:
-        result = model.AreaObj.GetTransformationMatrix(str(area_name), [], is_global)
-        matrix = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and matrix:
-            return list(matrix)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/local_axes.py")
-        pass
-    return None
+    name = str(area_name)
+    values, = required_values("AreaObj.GetTransformationMatrix", name,
+                              lambda: model.AreaObj.GetTransformationMatrix(name, [0.0] * 9, is_global), vector(9))
+    return list(values)

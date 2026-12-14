@@ -7,10 +7,10 @@ Wraps SAP2000 `AreaObj` offset APIs.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_fields, valid_numbers
 
 
-from typing import Optional, List
+from typing import List
 
 from .enums import AreaOffsetType, ItemType
 from .data_classes import AreaOffsetData
@@ -90,7 +90,7 @@ def set_area_offset_data(
 def get_area_offset(
     model,
     area_name: str
-) -> Optional[AreaOffsetData]:
+) -> AreaOffsetData:
     """
     Get offsets assigned to an area object.
     
@@ -99,7 +99,7 @@ def get_area_offset(
         area_name: Area object name
         
     Returns:
-        `AreaOffsetData`, or `None` if the query fails.
+        `AreaOffsetData`.
         
     Example:
         data = get_area_offset(model, "1")
@@ -107,27 +107,14 @@ def get_area_offset(
             print(f"Offset type: {data.offset_type}")
             print(f"Offset values: {data.offsets}")
     """
-    try:
-        result = model.AreaObj.GetOffsets(str(area_name), 0, "", 0.0, [])
-        ret = com_ret(result)
-        if ret == 0:
-            offset_type_val = com_data(result, 0)
-            offset_type = AreaOffsetType(offset_type_val) if offset_type_val is not None else AreaOffsetType.NO_OFFSET
-            offset_pattern = com_data(result, 1, "") or ""
-            offset_pattern_sf = com_data(result, 2, 1.0) or 1.0
-            offsets_raw = com_data(result, 3)
-            offsets = list(offsets_raw) if offsets_raw else None
-            if True:
-                return AreaOffsetData(
-                    offset_type=offset_type,
-                    offset_pattern=offset_pattern,
-                    offset_pattern_sf=offset_pattern_sf,
-                    offsets=offsets
-                )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/offset.py")
-        pass
-    return None
+    name = str(area_name)
+    kind, pattern, scale, values = required_fields(
+        "AreaObj.GetOffsets", name, lambda: model.AreaObj.GetOffsets(name, 0, "", 0.0, []), 4,
+        validate=lambda k, p, s, v: (type(k) is int and k in set(AreaOffsetType) and isinstance(p, str)
+            and valid_numbers(s) and (k != AreaOffsetType.BY_POINT or bool(v))
+            and (v is None or isinstance(v, (tuple, list)) and valid_numbers(*v))),
+    )
+    return AreaOffsetData(AreaOffsetType(kind), pattern, scale, None if values is None else list(values))
 
 
 def has_area_offset(

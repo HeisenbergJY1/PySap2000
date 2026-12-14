@@ -6,18 +6,16 @@ only dispatches object CRUD hooks. Users should continue to use ``Application``.
 from __future__ import annotations
 
 import inspect
-from time import perf_counter
 from itertools import chain
-from numbers import Integral
+from time import perf_counter
 from typing import Callable, Iterable, List, Type, TypeVar, Union
 
-from .batch import BatchItemResult, BatchResult
-from ._creation import invalidate_creation_names
+from ._creation import created, creation_scope, creation_trace, invalidate_creation_names
+from .batch import BatchItemResult, BatchResult, CreateSkip
 from .com_helper import com_ret
-
+from .contracts import model_operation
 from .exceptions import ObjectError
 from .logger import get_logger
-
 from .utils.protocols import Creatable, Deletable, Gettable, Updatable
 
 _logger = get_logger("application")
@@ -58,92 +56,109 @@ class ObjectOperations:
             return f"{type_name}({no})"
         return type_name
 
-    def create_object(self, obj: 'Creatable') -> int:
-        """
-        Create a single object.
+    @staticmethod
+    def _object_name(obj):
+        value = getattr(obj, "no", None)
+        if value is None:
+            value = getattr(obj, "name", None)
+        return None if value is None or value == "" else str(value)
 
-        Args:
-            obj: Object to create, such as `Point`, `Frame`, or `Material`
+    @model_operation(read_only=False)
+    def create_object(self, obj: Creatable) -> int:
+        """Legacy integer API. Use create_object_result to distinguish skips from native -1."""
+        return self.create_object_result(obj).return_code
 
-        Returns:
-            `0` on success
+    @model_operation(read_only=False)
+    def create_object_result(self, obj: Creatable) -> BatchItemResult:
+        """Run exactly one creation and return its outcome (index 0).
 
-        Raises:
-            SAPConnectionError: The COM connection is no longer valid
-            ObjectError: The object does not support create operations
-
-        Example:
-            app.create_object(Point(no=1, x=0, y=0, z=0))
-            app.create_object(Frame(no=1, start_point=1, end_point=2))
+        Raised errors, including strict-mode failures, retain the original
+        exception and expose the attempted write as ``exc.creation_result``.
         """
         self._ensure_connected()
-        if hasattr(obj, '_create'):
-            from .database_tables import DatabaseTables
-            DatabaseTables.clear_table_cache(self._model)
-            from ._creation import invalidate_creation_names
+        return self._create_item(obj, 0)
+
+    def _create_item(self, obj: Creatable, index: int) -> BatchItemResult:
+        from .database_tables import DatabaseTables
+        requested = self._object_name(obj)
+        object_type = type(obj).__name__
+        with creation_trace() as trace:
             try:
-                ret = obj._create(self._model)
-            except BaseException:
+                if not hasattr(obj, "_create"):
+                    raise ObjectError(f"{object_type} does not support create")
+                DatabaseTables.clear_table_cache(self._model)
+                raw = obj._create(self._model)
+                if raw is CreateSkip.ALREADY_EXISTS:
+                    return BatchItemResult(index, object_type, requested or "", "skipped", -1,
+                                           requested_name=requested, message="Already exists")
+                # Native hooks already checked their status. Validate third-party hooks too.
+                code = int(raw) if trace.operation else com_ret(raw, context=f"{object_type}._create")
+                if code:
+                    invalidate_creation_names(self._model)
+                    _logger.warning("Failed to create %s, ret=%s", self._obj_desc(obj), code)
+                else:
+                    created(self._model, obj)
+                    _logger.info("Created %s", self._obj_desc(obj))
+                actual = self._object_name(obj) if not code and trace.operation else None
+                return BatchItemResult(
+                    index, object_type, actual or requested or "", "failed" if code else "created", code,
+                    requested_name=requested, actual_name=actual, operation=trace.operation,
+                    native_return_code=trace.native_return_code, completed_steps=tuple(trace.completed_steps),
+                    message=f"{trace.operation or object_type} failed (status {code})" if code else "",
+                )
+            except BaseException as exc:
                 invalidate_creation_names(self._model)
+                details = getattr(exc, "details", {})
+                operation = details.get("operation") or trace.operation
+                native = details.get("native_return_code", trace.native_return_code)
+                exc.creation_result = BatchItemResult(
+                    index, object_type, requested or "", "failed", details.get("return_code") or -1,
+                    requested_name=requested, operation=operation, native_return_code=native,
+                    message=str(exc), completed_steps=tuple(trace.completed_steps),
+                )
+                if hasattr(exc, "details"):
+                    details.setdefault("object", requested)
+                    if operation:
+                        details.setdefault("operation", operation)
+                    details["creation_result"] = exc.creation_result.to_dict()
                 raise
-            if ret not in (0, -1):
-                invalidate_creation_names(self._model)
-            desc = self._obj_desc(obj)
-            if ret == 0:
-                from ._creation import created
-                created(self._model, obj)
-                _logger.info(f"Created {desc}")
-            elif ret == -1:
-                pass  # already exists, skipped
-            else:
-                _logger.warning(f"Failed to create {desc}, ret={ret}")
-            return ret
-        raise ObjectError(f"{type(obj).__name__} does not support create")
-    
+
+    @model_operation(read_only=False)
     def create_objects(
         self, objs: Iterable[Creatable], *, stop_on_error: bool = True,
         on_progress: Union[Callable[[BatchItemResult], None], None] = None,
     ) -> BatchResult:
         """Create objects and return each outcome, consuming the iterable once.
 
-        ``-1`` means an existing object was skipped. Other nonzero codes are
+        ``CreateSkip.ALREADY_EXISTS`` marks verified skips. All other nonzero codes are
         failures. Exceptions propagate after cleanup. Completed changes are
         retained; this operation does not provide rollback. ``stop_on_error``
         controls whether to continue after a returned failure code.
         """
         self._ensure_connected()
-        iterator = iter(objs)
-        sentinel = object()
-        first = next(iterator, sentinel)
-        if first is sentinel:
-            return BatchResult()
         items = []
         started = perf_counter()
         try:
-            from ._creation import creation_scope
+            iterator = iter(objs)
+            sentinel = object()
+            first = next(iterator, sentinel)
+            if first is sentinel:
+                return BatchResult()
             with self.modification(), creation_scope(self._model):
                 for index, obj in enumerate(chain((first,), iterator)):
                     try:
-                        raw_code = self.create_object(obj)
-                        skipped = isinstance(raw_code, Integral) and not isinstance(raw_code, bool) and raw_code == -1
-                        code = -1 if skipped else com_ret(raw_code, context=f"create {self._obj_desc(obj)}")
+                        item = self._create_item(obj, index)
                     except Exception as exc:
-                        details = getattr(exc, "details", {})
-                        items.append(BatchItemResult(
-                            index, type(obj).__name__,
-                            str(getattr(obj, "no", "") or getattr(obj, "name", "")),
-                            "failed", details.get("return_code", -1),
-                        ))
+                        if hasattr(exc, "creation_result"):
+                            items.append(exc.creation_result)
                         raise
-                    status = "skipped" if skipped else ("created" if code == 0 else "failed")
-                    item = BatchItemResult(index, type(obj).__name__, str(getattr(obj, "no", None) or getattr(obj, "name", "")), status, code)
                     items.append(item)
                     if on_progress is not None:
                         on_progress(item)
-                    if status == "failed" and stop_on_error:
+                    if not item.success and stop_on_error:
                         break
         except Exception as exc:
-            exc.batch_result = BatchResult(tuple(items))
+            exc.batch_result = BatchResult(tuple(items), interrupted=True)
             if hasattr(exc, "details"):
                 exc.details["batch_result"] = exc.batch_result.to_dict()
             raise
@@ -154,11 +169,12 @@ class ObjectOperations:
                             "attempted": result.attempted, "elapsed_seconds": perf_counter() - started})
         return result
 
+    @model_operation(read_only=False)
     def create_object_list(self, objs: Iterable[Creatable]) -> int:
         """Create all objects; return the first failure code, or zero on success.
 
         For per-object outcomes use :meth:`create_objects`. Existing objects
-        (code -1) are counted as skips. Exceptions still propagate.
+        verified by the library are counted as skips. Exceptions still propagate.
         """
         return self.create_objects(objs, stop_on_error=False).return_code
 
@@ -212,6 +228,8 @@ class ObjectOperations:
         ]
 
         if nos is not None:
+            from ._names import normalize_names
+            nos = normalize_names(nos)
             if not nos:
                 return []
             for bulk_getter in bulk_getters:
@@ -261,33 +279,36 @@ class ObjectOperations:
     def _supports_name_filtered_bulk_get(bulk_getter) -> bool:
         return ObjectOperations._filtered_bulk_arguments(bulk_getter, None, []) is not None
 
-    def update_object(self, obj: 'Updatable') -> int:
-        """
-        Update a single object.
-        
-        Args:
-            obj: Object to update
-            
-        Returns:
-            `0` on success
-            
-        Raises:
-            SAPConnectionError: The COM connection is no longer valid
-            ObjectError: The object does not support update operations
-        """
+    @model_operation(read_only=False)
+    def update_object(self, obj: Updatable, *, fields=None, verify=False) -> int:
+        """Patch fields and return an integer. Material and link setters always verify."""
         self._ensure_connected()
-        if hasattr(obj, '_update'):
-            from .database_tables import DatabaseTables
-            DatabaseTables.clear_table_cache(self._model)
-            ret = obj._update(self._model)
-            desc = self._obj_desc(obj)
-            if ret == 0:
-                _logger.info(f"Updated {desc}")
-            else:
-                _logger.warning(f"Failed to update {desc}, ret={ret}")
-            return ret
-        raise ObjectError(f"{type(obj).__name__} does not support update")
+        if not hasattr(obj, "_update"):
+            raise ObjectError(f"{type(obj).__name__} does not support update")
+        return self.update_object_result(obj, fields=fields, verify=verify).return_code
 
+    @model_operation(read_only=False)
+    def update_object_result(self, obj: Updatable, *, fields=None, verify=True):
+        """Report the verified steps, or inspect exc.operation_result after an interruption."""
+        from ._operations import update_result
+        self._ensure_connected()
+        return update_result(self._model, obj, fields=fields, verify=verify)
+
+    @model_operation(read_only=False)
+    def rename_object_result(self, obj, new_name: str, *, verify=True):
+        """Rename and compare the typed inventory before and after the write."""
+        from ._operations import identity_result
+        self._ensure_connected()
+        return identity_result(self._model, obj, "rename", new_name, verify=verify)
+
+    @model_operation(read_only=False)
+    def delete_object_result(self, obj: Deletable, *, verify=True):
+        """Delete and verify absence. A confirmed missing object is skipped."""
+        from ._operations import identity_result
+        self._ensure_connected()
+        return identity_result(self._model, obj, "delete", verify=verify)
+
+    @model_operation(read_only=False)
     def rename_object(self, obj, new_name: str) -> int:
         """
         Rename an object.
@@ -321,6 +342,7 @@ class ObjectOperations:
             return ret
         raise ObjectError(f"{type(obj).__name__} does not support rename")
     
+    @model_operation(read_only=False)
     def delete_object(self, obj: 'Deletable') -> int:
         """
         Delete a single object.

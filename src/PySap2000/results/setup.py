@@ -24,8 +24,9 @@ SAP2000 API:
 
 from contextlib import contextmanager
 from typing import Dict, Iterator, List, Optional, Tuple
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
-from PySap2000.com_helper import com_ret, com_data
+from PySap2000.com_helper import boolean, com_ret, integer, required_values, valid_numbers
 from PySap2000.exceptions import ResultError
 from PySap2000.logger import get_logger
 from ._read_context import _ReadContext, _UnitContext, _contexts, current_context, invalidate_selection
@@ -86,10 +87,8 @@ def get_case_selected_for_output(model, case_name: str) -> bool:
     Returns:
         `True` if selected, otherwise `False`.
     """
-    result = model.Results.Setup.GetCaseSelectedForOutput(case_name, False)
-    if com_ret(result) != 0:
-        raise ResultError("Cannot read result output selection")
-    return bool(com_data(result, 0, False))
+    return required_values("Results.Setup.GetCaseSelectedForOutput", case_name,
+        lambda: model.Results.Setup.GetCaseSelectedForOutput(case_name, False), boolean)[0]
 
 
 def set_combo_selected_for_output(model, combo_name: str, selected: bool = True) -> int:
@@ -123,10 +122,8 @@ def get_combo_selected_for_output(model, combo_name: str) -> bool:
     Returns:
         `True` if selected, otherwise `False`.
     """
-    result = model.Results.Setup.GetComboSelectedForOutput(combo_name, False)
-    if com_ret(result) != 0:
-        raise ResultError("Cannot read result output selection")
-    return bool(com_data(result, 0, False))
+    return required_values("Results.Setup.GetComboSelectedForOutput", combo_name,
+        lambda: model.Results.Setup.GetComboSelectedForOutput(combo_name, False), boolean)[0]
 
 
 def select_cases_for_output(model, case_names: List[str]) -> int:
@@ -145,7 +142,7 @@ def select_cases_for_output(model, case_names: List[str]) -> int:
     """
     from PySap2000.com_helper import run_write_steps
     steps = [("DeselectAllCasesAndCombosForOutput", lambda: deselect_all_cases_and_combos(model))]
-    steps.extend((name, lambda n=name: set_case_selected_for_output(model, n, True)) for name in case_names)
+    steps.extend((name, lambda n=name: set_case_selected_for_output(model, n, True)) for name in normalize_names(case_names))
     return run_write_steps(steps, context="select_cases_for_output")
 
 
@@ -165,7 +162,7 @@ def select_combos_for_output(model, combo_names: List[str]) -> int:
     """
     from PySap2000.com_helper import run_write_steps
     steps = [("DeselectAllCasesAndCombosForOutput", lambda: deselect_all_cases_and_combos(model))]
-    steps.extend((name, lambda n=name: set_combo_selected_for_output(model, n, True)) for name in combo_names)
+    steps.extend((name, lambda n=name: set_combo_selected_for_output(model, n, True)) for name in normalize_names(combo_names))
     return run_write_steps(steps, context="select_combos_for_output")
 
 
@@ -182,7 +179,7 @@ def get_output_selection_state(model) -> Dict[str, object]:
     from ._validation import result_count
 
     def read_names(result, context):
-        count = result_count(result, context=context, array_indices=(1,))
+        count = result_count(result, context=context, array_indices=(1,), string_indices=(1,))
         if com_ret(result, context=context) != 0:
             raise ResultError("Cannot snapshot result output selection", details={"context": context})
         return list(result[1]) if count else []
@@ -234,8 +231,8 @@ def _requested_selection(state, load_cases, load_combos, option):
     if load_cases is not None or load_combos is not None:
         target["cases"] = dict.fromkeys(target["cases"], False)
         target["combos"] = dict.fromkeys(target["combos"], False)
-        target["cases"].update(dict.fromkeys(load_cases or (), True))
-        target["combos"].update(dict.fromkeys(load_combos or (), True))
+        target["cases"].update(dict.fromkeys(normalize_names(load_cases) if load_cases is not None else (), True))
+        target["combos"].update(dict.fromkeys(normalize_names(load_combos) if load_combos is not None else (), True))
     if option is not None:
         target["multi_valued_combo_option"] = option
     return target
@@ -385,12 +382,9 @@ def get_option_base_react_loc(model) -> Tuple[float, float, float]:
     Returns:
         Tuple `(gx, gy, gz)` in global coordinates.
     """
-    result = model.Results.Setup.GetOptionBaseReactLoc(0.0, 0.0, 0.0)
-    return (
-        com_data(result, 0, 0.0),
-        com_data(result, 1, 0.0),
-        com_data(result, 2, 0.0),
-    )
+    return required_values("Results.Setup.GetOptionBaseReactLoc", "options",
+        lambda: model.Results.Setup.GetOptionBaseReactLoc(0.0, 0.0, 0.0),
+        valid_numbers, valid_numbers, valid_numbers)
 
 
 def set_option_base_react_loc(model, gx: float, gy: float, gz: float) -> int:
@@ -424,8 +418,8 @@ def get_option_buckling_mode(model) -> int:
     Returns:
         Buckling mode number (1-based).
     """
-    result = model.Results.Setup.GetOptionBucklingMode(0)
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionBucklingMode", "options",
+                           lambda: model.Results.Setup.GetOptionBucklingMode(0, 0, False), integer, integer, boolean)[0]
 
 
 def set_option_buckling_mode(model, buckling_mode_num: int, end_mode: int = None, all_modes: bool = False) -> int:
@@ -453,8 +447,8 @@ def get_option_direct_hist(model) -> int:
         `2` = Step-by-Step
         `3` = Last Step
     """
-    result = model.Results.Setup.GetOptionDirectHist(0)
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionDirectHist", "options",
+        lambda: model.Results.Setup.GetOptionDirectHist(0), integer)[0]
 
 
 def set_option_direct_hist(model, value: int) -> int:
@@ -492,8 +486,8 @@ def get_option_modal_hist(model) -> int:
         `2` = Step-by-Step
         `3` = Last Step
     """
-    result = model.Results.Setup.GetOptionModalHist(0)
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionModalHist", "options",
+        lambda: model.Results.Setup.GetOptionModalHist(0), integer)[0]
 
 
 def set_option_modal_hist(model, value: int) -> int:
@@ -528,8 +522,8 @@ def get_option_mode_shape(model) -> Tuple[int, int]:
     Returns:
         Tuple `(mode_num, run_case_num)`.
     """
-    result = model.Results.Setup.GetOptionModeShape(0, 0)
-    return (com_data(result, 0, 1), com_data(result, 1, 1))
+    return required_values("Results.Setup.GetOptionModeShape", "options",
+                           lambda: model.Results.Setup.GetOptionModeShape(0, 0, False), integer, integer, boolean)[:2]
 
 
 def set_option_mode_shape(model, mode_num: int, run_case_num: int = 1) -> int:
@@ -565,8 +559,8 @@ def get_option_multi_step_static(model) -> int:
         `2` = Step-by-Step
         `3` = Last Step
     """
-    result = model.Results.Setup.GetOptionMultiStepStatic(0)
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionMultiStepStatic", "options",
+        lambda: model.Results.Setup.GetOptionMultiStepStatic(0), integer)[0]
 
 
 def set_option_multi_step_static(model, value: int) -> int:
@@ -604,10 +598,8 @@ def get_option_multi_valued_combo(model) -> int:
         `2` = Multiple Values if Possible
         `3` = Correspondence
     """
-    result = model.Results.Setup.GetOptionMultiValuedCombo(0)
-    if com_ret(result) != 0:
-        raise ResultError("Cannot read result output selection")
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionMultiValuedCombo", "options",
+        lambda: model.Results.Setup.GetOptionMultiValuedCombo(0), integer)[0]
 
 
 def set_option_multi_valued_combo(model, value: int) -> int:
@@ -646,8 +638,8 @@ def get_option_nl_static(model) -> int:
         `2` = Step-by-Step
         `3` = Last Step
     """
-    result = model.Results.Setup.GetOptionNLStatic(0)
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionNLStatic", "options",
+        lambda: model.Results.Setup.GetOptionNLStatic(0), integer)[0]
 
 
 def set_option_nl_static(model, value: int) -> int:
@@ -684,8 +676,8 @@ def get_option_psd(model) -> int:
         `1` = RMS
         `2` = sqrt(PSD)
     """
-    result = model.Results.Setup.GetOptionPSD(0)
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionPSD", "options",
+        lambda: model.Results.Setup.GetOptionPSD(0), integer)[0]
 
 
 def set_option_psd(model, value: int) -> int:
@@ -721,8 +713,8 @@ def get_option_steady_state(model) -> int:
         `1` = Envelopes
         `2` = At Frequencies
     """
-    result = model.Results.Setup.GetOptionSteadyState(0)
-    return com_data(result, 0, 1)
+    return required_values("Results.Setup.GetOptionSteadyState", "options",
+                           lambda: model.Results.Setup.GetOptionSteadyState(0, 0), integer, integer)[0]
 
 
 def set_option_steady_state(model, value: int, steady_state_option: int = 1) -> int:
@@ -746,8 +738,8 @@ def get_section_cut_selected_for_output(model, name: str) -> bool:
     Returns:
         `True` if selected, otherwise `False`.
     """
-    result = model.Results.Setup.GetSectionCutSelectedForOutput(name, False)
-    return bool(com_data(result, 0, False))
+    return required_values("Results.Setup.GetSectionCutSelectedForOutput", name,
+        lambda: model.Results.Setup.GetSectionCutSelectedForOutput(name, False), boolean)[0]
 
 
 def set_section_cut_selected_for_output(model, name: str, selected: bool = True) -> int:

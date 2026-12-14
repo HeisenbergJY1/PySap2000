@@ -38,3 +38,29 @@ def test_reserved_timeouts_warn_instead_of_claiming_deadlines():
     from PySap2000.config import PySap2000Config
     with pytest.warns(DeprecationWarning, match="does not enforce"):
         PySap2000Config().update_from_dict({"connection": {"operation_timeout": 10}})
+
+
+@pytest.mark.parametrize("pid", [True, -1, 0, "123", 1.2])
+def test_process_id_rejects_invalid_values_before_connecting(pid):
+    with pytest.raises(ValueError, match="process_id"):
+        Application(process_id=pid)
+
+
+def test_process_id_cannot_be_combined_with_starting_a_new_instance():
+    with pytest.raises(ValueError, match="process_id"):
+        Application(attach_to_instance=False, process_id=123)
+
+
+def test_attach_specific_process_uses_native_helper(monkeypatch):
+    import comtypes.client
+    calls = []
+    native = SimpleNamespace(SapModel=object())
+    helper = SimpleNamespace(GetObjectProcess=lambda name, pid: calls.append((name, pid)) or native)
+    helper.QueryInterface = lambda interface: helper
+    monkeypatch.setattr(comtypes.client, "CreateObject", lambda name: helper)
+    monkeypatch.setattr(Application, "_check_version", lambda self: None)
+    monkeypatch.setattr(Application, "_print_connection_info", lambda self: None)
+    with Application(attach_to_instance=True, process_id=123) as app:
+        assert app.model is native.SapModel
+        assert app.process_id == 123
+    assert calls == [("CSI.SAP2000.API.SapObject", 123)]

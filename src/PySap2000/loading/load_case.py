@@ -42,13 +42,24 @@ Usage:
     print(f"Type: {case.case_type.name}")
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
-from PySap2000.com_helper import checked_result, com_data, com_ret
-
-from dataclasses import dataclass, field
-from typing import List, Optional, ClassVar, Union, Tuple
+from dataclasses import dataclass
 from enum import IntEnum
+from typing import ClassVar, List, Optional, Tuple
+
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import (
+    boolean,
+    checked_result,
+    com_ret,
+    integer,
+    read_name_list,
+    required_fields,
+    required_values,
+    text,
+    valid_name,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
 
 from .load_pattern import LoadPatternType
 
@@ -191,32 +202,20 @@ class LoadCase:
         Returns:
             `0` if successful.
         """
-        result = model.LoadCases.GetTypeOAPI_2(
-            self.name, 0, 0, 0, 0, 0
+        kind, sub, design, option, auto = required_fields(
+            "LoadCases.GetTypeOAPI_2", self.name,
+            lambda: model.LoadCases.GetTypeOAPI_2(self.name, 0, 0, 0, 0, 0), 5,
+            validate=lambda k, s, d, o, a: (
+                all(type(value) is int for value in (k, s, d, o))
+                and k in set(LoadCaseType) and d in set(LoadPatternType) and o in set(DesignTypeOption)
+                and type(a) in (int, bool) and a in (0, 1)
+            ),
         )
-        
-        try:
-            self.case_type = LoadCaseType(com_data(result, 0, 1))
-        except ValueError:
-            self.case_type = LoadCaseType.LINEAR_STATIC
-        
-        self.sub_type = com_data(result, 1, 0)
-        
-        try:
-            self.design_type = LoadPatternType(com_data(result, 2, 8))
-        except ValueError:
-            self.design_type = LoadPatternType.OTHER
-        
-        try:
-            self.design_type_option = DesignTypeOption(com_data(result, 3, 0))
-        except ValueError:
-            self.design_type_option = DesignTypeOption.PROGRAM_DETERMINED
-        
-        self.is_auto = bool(com_data(result, 4, False))
-        ret = com_ret(result)
-        
-        return ret
-    
+        self.case_type, self.sub_type = LoadCaseType(kind), sub
+        self.design_type, self.design_type_option = LoadPatternType(design), DesignTypeOption(option)
+        self.is_auto = bool(auto)
+        return 0
+
     def _delete(self, model) -> int:
         """
         Delete the load case.
@@ -296,6 +295,7 @@ class LoadCase:
             return model.LoadCases.Count(int(case_type))
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(
         model, 
         case_type: Optional[LoadCaseType] = None
@@ -310,34 +310,27 @@ class LoadCase:
         Returns:
             List of load case names.
         """
-        if case_type is None:
-            result = model.LoadCases.GetNameList_1(0, [])
-        else:
-            result = model.LoadCases.GetNameList_1(0, [], int(case_type))
-        
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-        return []
+        if case_type is not None:
+            return read_name_list(model, "LoadCases", int(case_type), method="GetNameList_1")
+        return read_name_list(model, "LoadCases", method="GetNameList_1")
     
     @classmethod
-    def get_by_name(cls, model, name: str) -> Optional["LoadCase"]:
+    @model_operation(read_only=True)
+    def get_by_name(cls, model, name: str) -> "LoadCase":
         """
-        Get a load case by name.
+        Get an existing load case by name. Check the catalog first for optional lookups.
         
         Args:
             model: SAP2000 SapModel object
             name: Case name
             
         Returns:
-            `LoadCase` instance, or `None` if it does not exist.
+            `LoadCase` instance. Invalid types or failed reads raise `COMError`.
         """
         case = cls(name=name)
-        ret = case._get(model)
-        if ret == 0:
-            return case
-        return None
-    
+        case._get(model)
+        return case
+
     @classmethod
     def get_all(
         cls, 
@@ -689,6 +682,7 @@ def create_staged_construction_case(model, name: str) -> int:
 # Static-case load-setting helpers
 # =============================================================================
 
+@model_operation(read_only=True)
 def get_static_linear_loads(
     model, 
     name: str
@@ -703,26 +697,7 @@ def get_static_linear_loads(
     Returns:
         Tuple `(loads, return_code)`.
     """
-    result = model.LoadCases.StaticLinear.GetLoads(name, 0, [], [], [])
-    
-    loads = []
-    num_loads = com_data(result, 0, 0)
-    load_types = com_data(result, 1) or []
-    load_names = com_data(result, 2) or []
-    scale_factors = com_data(result, 3) or []
-    ret = com_ret(result)
-    
-    if ret == 0 and num_loads > 0:
-        for i in range(num_loads):
-            load = LoadCaseLoad(
-                load_type=load_types[i] if i < len(load_types) else "Load",
-                load_name=load_names[i] if i < len(load_names) else "",
-                scale_factor=scale_factors[i] if i < len(scale_factors) else 1.0
-            )
-            loads.append(load)
-        return loads, ret
-    
-    return [], -1
+    return _read_case_loads(model, name, "StaticLinear"), 0
 
 
 def set_static_linear_loads(
@@ -759,24 +734,19 @@ def set_static_linear_loads(
 # Nonlinear static case setting helpers
 # =============================================================================
 
-def _parse_load_case_loads(result) -> Tuple[List[LoadCaseLoad], int]:
-    num_loads = com_data(result, 0, 0)
-    load_types = com_data(result, 1) or []
-    load_names = com_data(result, 2) or []
-    scale_factors = com_data(result, 3) or []
-    ret = com_ret(result)
+def _read_case_loads(model, name, interface) -> List[LoadCaseLoad]:
+    """One exact native layout shared by static, buckling and inspection reads."""
+    def valid(n, types, names, factors):
+        return (type(n) is int and n >= 0
+                and all(isinstance(c, (tuple, list)) and len(c) == n for c in (types, names, factors))
+                and all(isinstance(t, str) and t.casefold() in ("load", "accel") for t in types)
+                and all(map(valid_name, names)) and valid_numbers(*factors))
 
-    loads: List[LoadCaseLoad] = []
-    if ret == 0 and num_loads > 0:
-        for i in range(num_loads):
-            loads.append(
-                LoadCaseLoad(
-                    load_type=str(load_types[i]) if i < len(load_types) else "Load",
-                    load_name=str(load_names[i]) if i < len(load_names) else "",
-                    scale_factor=float(scale_factors[i]) if i < len(scale_factors) else 1.0,
-                )
-            )
-    return loads, ret
+    _, *columns = required_fields(
+        f"LoadCases.{interface}.GetLoads", name,
+        lambda: getattr(model.LoadCases, interface).GetLoads(name, 0, [], [], []), 4, validate=valid,
+    )
+    return [LoadCaseLoad(*row) for row in zip(*columns)]
 
 
 def _set_load_case_loads(load_case_api, name: str, loads: List[LoadCaseLoad]) -> int:
@@ -802,10 +772,12 @@ def get_static_nonlinear_initial_case(
     Returns:
         Tuple `(initial_case, return_code)`.
     """
-    result = model.LoadCases.StaticNonlinear.GetInitialCase(name, "")
-    ret = com_ret(result)
-    initial_case = com_data(result, 0, "")
-    return (str(initial_case) if ret == 0 and initial_case else None, ret)
+    values = required_values(
+        "LoadCases.StaticNonlinear.GetInitialCase", name,
+        lambda: model.LoadCases.StaticNonlinear.GetInitialCase(name, ""),
+        text,
+    )
+    return values[0] or None, 0
 
 
 def set_static_nonlinear_initial_case(model, name: str, initial_case: str) -> int:
@@ -825,9 +797,12 @@ def get_static_nonlinear_geometric_nonlinearity(
 
     SAP2000 uses `1` for P-Delta.
     """
-    result = model.LoadCases.StaticNonlinear.GetGeometricNonlinearity(name, 0)
-    ret = com_ret(result)
-    return (int(com_data(result, 0, 0)), ret)
+    values = required_values(
+        "LoadCases.StaticNonlinear.GetGeometricNonlinearity", name,
+        lambda: model.LoadCases.StaticNonlinear.GetGeometricNonlinearity(name, 0),
+        integer,
+    )
+    return values[0], 0
 
 
 def set_static_nonlinear_geometric_nonlinearity(model, name: str, nl_geom_type: int) -> int:
@@ -838,6 +813,7 @@ def set_static_nonlinear_geometric_nonlinearity(model, name: str, nl_geom_type: 
     return com_ret(model.LoadCases.StaticNonlinear.SetGeometricNonlinearity(name, int(nl_geom_type)), context="LoadCases.StaticNonlinear.SetGeometricNonlinearity")
 
 
+@model_operation(read_only=True)
 def get_static_nonlinear_loads(
     model,
     name: str,
@@ -845,8 +821,7 @@ def get_static_nonlinear_loads(
     """
     Get load definitions for a nonlinear static case.
     """
-    result = model.LoadCases.StaticNonlinear.GetLoads(name, 0, [], [], [])
-    return _parse_load_case_loads(result)
+    return _read_case_loads(model, name, "StaticNonlinear"), 0
 
 
 def set_static_nonlinear_loads(
@@ -866,28 +841,16 @@ def set_static_nonlinear_loads(
 def get_static_nonlinear_load_application(
     model,
     name: str,
-) -> Tuple[Optional[StaticNonlinearLoadApplication], int]:
+) -> Tuple[StaticNonlinearLoadApplication, int]:
     """
     Get load application control for a nonlinear static case.
     """
-    result = model.LoadCases.StaticNonlinear.GetLoadApplication(
-        name, 0, 0, 0.0, 0, 0, "", ""
+    values = required_values(
+        "LoadCases.StaticNonlinear.GetLoadApplication", name,
+        lambda: model.LoadCases.StaticNonlinear.GetLoadApplication(name, 0, 0, 0.0, 0, 0, "", ""),
+        integer, integer, valid_numbers, integer, integer, text, text,
     )
-    ret = com_ret(result)
-    if ret != 0:
-        return None, ret
-    return (
-        StaticNonlinearLoadApplication(
-            load_control=int(com_data(result, 0, 0)),
-            disp_type=int(com_data(result, 1, 0)),
-            displ=float(com_data(result, 2, 0.0)),
-            monitor=int(com_data(result, 3, 0)),
-            dof=int(com_data(result, 4, 0)),
-            point_name=str(com_data(result, 5, "")),
-            gdispl=str(com_data(result, 6, "")),
-        ),
-        ret,
-    )
+    return StaticNonlinearLoadApplication(*values), 0
 
 
 def set_static_nonlinear_load_application(
@@ -918,10 +881,12 @@ def get_static_nonlinear_modal_case(
     """
     Get the modal case used by a nonlinear static case.
     """
-    result = model.LoadCases.StaticNonlinear.GetModalCase(name, "")
-    ret = com_ret(result)
-    modal_case = com_data(result, 0, "")
-    return (str(modal_case) if ret == 0 and modal_case else None, ret)
+    values = required_values(
+        "LoadCases.StaticNonlinear.GetModalCase", name,
+        lambda: model.LoadCases.StaticNonlinear.GetModalCase(name, ""),
+        text,
+    )
+    return values[0] or None, 0
 
 
 def set_static_nonlinear_modal_case(model, name: str, modal_case: str) -> int:
@@ -935,23 +900,16 @@ def set_static_nonlinear_modal_case(model, name: str, modal_case: str) -> int:
 def get_static_nonlinear_results_saved(
     model,
     name: str,
-) -> Tuple[Optional[StaticNonlinearResultsSaved], int]:
+) -> Tuple[StaticNonlinearResultsSaved, int]:
     """
     Get result-save settings for a nonlinear static case.
     """
-    result = model.LoadCases.StaticNonlinear.GetResultsSaved(name, False, 0, 0, False)
-    ret = com_ret(result)
-    if ret != 0:
-        return None, ret
-    return (
-        StaticNonlinearResultsSaved(
-            save_multiple_steps=bool(com_data(result, 0, False)),
-            min_saved_states=int(com_data(result, 1, 0)),
-            max_saved_states=int(com_data(result, 2, 0)),
-            positive_only=bool(com_data(result, 3, False)),
-        ),
-        ret,
+    values = required_values(
+        "LoadCases.StaticNonlinear.GetResultsSaved", name,
+        lambda: model.LoadCases.StaticNonlinear.GetResultsSaved(name, False, 0, 0, False),
+        boolean, integer, integer, boolean,
     )
+    return StaticNonlinearResultsSaved(*values), 0
 
 
 def set_static_nonlinear_results_saved(
@@ -976,6 +934,7 @@ def set_static_nonlinear_results_saved(
 # Buckling case setting helpers
 # =============================================================================
 
+@model_operation(read_only=True)
 def get_buckling_loads(
     model,
     name: str,
@@ -983,8 +942,7 @@ def get_buckling_loads(
     """
     Get load definitions for a buckling case.
     """
-    result = model.LoadCases.Buckling.GetLoads(name, 0, [], [], [])
-    return _parse_load_case_loads(result)
+    return _read_case_loads(model, name, "Buckling"), 0
 
 
 def set_buckling_loads(

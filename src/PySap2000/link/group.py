@@ -9,12 +9,13 @@ SAP2000 API:
 - LinkObj.GetGroupAssign(Name, NumberGroups, Groups[])
 """
 
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, read_groups
 
 
-from typing import List, Optional
+from typing import List
 from .enums import LinkItemType
 
 
@@ -65,7 +66,7 @@ def remove_link_from_group(
     return set_link_group(model, link_name, group_name, True, item_type)
 
 
-def get_link_groups(model, link_name: str) -> Optional[List[str]]:
+def get_link_groups(model, link_name: str) -> List[str]:
     """
     Get the groups assigned to a link object.
     
@@ -74,18 +75,9 @@ def get_link_groups(model, link_name: str) -> Optional[List[str]]:
         link_name: Link object name
     
     Returns:
-        List of group names, or `None` if the query fails.
+        List of group names, empty only for a confirmed empty assignment.
     """
-    try:
-        result = model.LinkObj.GetGroupAssign(str(link_name), 0, [])
-        num_groups = com_data(result, 0, 0)
-        groups = com_data(result, 1)
-        if num_groups > 0 and groups:
-            return list(groups)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="link/group.py")
-        pass
-    return None
+    return read_groups(model, "LinkObj", link_name)
 
 
 def is_link_in_group(model, link_name: str, group_name: str) -> bool:
@@ -99,7 +91,7 @@ def is_link_in_group(model, link_name: str, group_name: str) -> bool:
 def add_links_to_group(model, link_names: List[str], group_name: str) -> int:
     """Add multiple link objects to a group."""
     ret = 0
-    for name in link_names:
+    for name in normalize_names(link_names):
         result = add_link_to_group(model, name, group_name)
         if result != 0:
             ret = result
@@ -109,7 +101,7 @@ def add_links_to_group(model, link_names: List[str], group_name: str) -> int:
 def remove_links_from_group(model, link_names: List[str], group_name: str) -> int:
     """Remove multiple link objects from a group."""
     ret = 0
-    for name in link_names:
+    for name in normalize_names(link_names):
         result = remove_link_from_group(model, name, group_name)
         if result != 0:
             ret = result

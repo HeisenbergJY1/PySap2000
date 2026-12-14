@@ -9,12 +9,13 @@ SAP2000 API:
 - AreaObj.GetGroupAssign(Name, NumberGroups, Groups[])
 """
 
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, read_groups
 
 
-from typing import List, Optional
+from typing import List
 
 from .enums import ItemType
 
@@ -101,7 +102,7 @@ def remove_area_from_group(
 def get_area_groups(
     model,
     area_name: str
-) -> Optional[List[str]]:
+) -> List[str]:
     """
     Get the groups assigned to an area object.
     
@@ -110,23 +111,14 @@ def get_area_groups(
         area_name: Area object name
     
     Returns:
-        List of group names, or `None` if the query fails.
+        List of group names, empty only for a confirmed empty assignment.
     
     Example:
         groups = get_area_groups(model, "1")
         if groups:
             print(f"Assigned groups: {groups}")
     """
-    try:
-        result = model.AreaObj.GetGroupAssign(str(area_name), 0, [])
-        num_groups = com_data(result, 0, 0)
-        groups = com_data(result, 1)
-        if num_groups > 0 and groups:
-            return list(groups)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/group.py")
-        pass
-    return None
+    return read_groups(model, "AreaObj", area_name)
 
 
 def is_area_in_group(
@@ -175,7 +167,7 @@ def add_areas_to_group(
         add_areas_to_group(model, ["1", "2", "3"], "Slabs")
     """
     ret = 0
-    for name in area_names:
+    for name in normalize_names(area_names):
         result = add_area_to_group(model, name, group_name)
         if result != 0:
             ret = result
@@ -202,7 +194,7 @@ def remove_areas_from_group(
         remove_areas_from_group(model, ["1", "2", "3"], "Slabs")
     """
     ret = 0
-    for name in area_names:
+    for name in normalize_names(area_names):
         result = remove_area_from_group(model, name, group_name)
         if result != 0:
             ret = result

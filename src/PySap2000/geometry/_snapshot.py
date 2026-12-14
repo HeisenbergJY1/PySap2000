@@ -196,6 +196,8 @@ class ModelSnapshot:
     def connectivity(self, kind):
         if self.object_names is not None:
             return self.read(("connectivity", kind), lambda: self._native_connectivity(kind), kind=kind, name="connectivity", default={})
+        if kind == "area":
+            return self.read(("connectivity", kind), self._area_connectivity, kind=kind, name="connectivity", default={})
         def load():
             result = {}
             for index, row in enumerate(self.table_rows(f"Connectivity - {kind.title()}")):
@@ -221,24 +223,63 @@ class ModelSnapshot:
             return result
         return self.read(("connectivity", kind), load, kind=kind, name="connectivity", default={})
 
+    def _area_connectivity(self):
+        """Assemble SAP polygon rows using their explicit header/count/order."""
+        grouped = {}
+        for index, row in enumerate(self.table_rows("Connectivity - Area")):
+            name = _first_text(row, ("Area", "AreaName", "Name"))
+            if not name:
+                self.issue("area", f"row {index + 1}", "missing object name", skipped=True)
+                continue
+            grouped.setdefault(name, []).append(row)
+        result = {}
+        for name, rows in grouped.items():
+            try:
+                if len(rows) > 1:
+                    # Same-name rows are continuations only when SAP supplies
+                    # the row sequence and one NumJoints header. Never merge
+                    # genuine duplicate object rows by name alone.
+                    orders = [_first_text(row, ("Order",)) for row in rows]
+                    if not all(orders):
+                        raise ValueError("duplicate object name")
+                    ordered = sorted(zip(map(int, orders), rows), key=lambda item: item[0])
+                    if [order for order, _ in ordered] != list(range(1, len(rows) + 1)):
+                        raise ValueError("area continuation order is incomplete or duplicated")
+                    rows = [row for _, row in ordered]
+                    if any(_first_text(row, ("NumJoints",)) or _first_text(row, ("GUID",)) for row in rows[1:]):
+                        raise ValueError("duplicate object name")
+                elif _first_text(rows[0], ("Order",)) not in ("", "1"):
+                    raise ValueError("area continuation is missing its first row")
+                count_text = _first_text(rows[0], ("NumJoints",))
+                if (len(rows) > 1 or _first_text(rows[0], ("Order",))) and not count_text:
+                    raise ValueError("missing area joint count")
+                chunks = [tuple(_area_point_names(row)) for row in rows]
+                nodes = tuple(node for chunk in chunks for node in chunk)
+                if not all(chunks) or len(nodes) < 3:
+                    raise ValueError("missing connectivity")
+                if count_text and (int(count_text) < 3 or len(nodes) != int(count_text)):
+                    raise ValueError(f"expected {count_text} area joints, got {len(nodes)}")
+                missing = [node for node in nodes if node not in self.points]
+                if missing:
+                    raise ValueError("missing point coordinates: " + ", ".join(missing))
+                result[name] = nodes
+            except (TypeError, ValueError) as exc:
+                self.issue("area", name, exc, skipped=True)
+        return result
+
     def _native_connectivity(self, kind):
         names = self.object_names[kind]
         if names is None:
             if self.group:
                 def read_group():
-                    result = self.model.GroupDef.GetAssignments(self.group, 0, [], [])
-                    if com_ret(result, context="GroupDef.GetAssignments") != 0:
-                        raise ValueError("group assignment read failed")
-                    return tuple(zip(result[1], result[2]))
+                    from PySap2000.group import Group
+                    return tuple(Group(name=self.group).get_assignments_raw(self.model))
                 assignments = self.read(("group", self.group), read_group, kind="group", name=self.group, default=())
                 names = [name for object_type, name in assignments if object_type == {"frame": 2, "cable": 3}[kind]]
             else:
                 def read_names():
-                    api = getattr(self.model, "FrameObj" if kind == "frame" else "CableObj")
-                    result = api.GetNameList(0, [])
-                    if com_ret(result, context=f"{kind}.GetNameList") != 0:
-                        raise ValueError("object name read failed")
-                    return result[1] or ()
+                    from PySap2000.com_helper import read_name_list
+                    return read_name_list(self.model, kind.title() + "Obj")
                 names = self.read(("names", kind), read_names, kind=kind, name="names", default=())
         connectivity = {}
         for raw_name in names:
@@ -272,7 +313,15 @@ class ModelSnapshot:
             assignments = {}
             for row in self.table_rows(f"{kind.title()} Section Assignments"):
                 name = _first_text(row, (kind.title(), f"{kind.title()}Name", "Name"))
-                section = _first_text(row, ("AnalSect", "Section", "CableSect", "AreaSect"))
+                section_keys = ("AnalSect", "Section", "CableSect", "AreaSect")
+                section = _first_text(row, section_keys)
+                # "None" is SAP's explicit, valid unassigned-area property.
+                # Preserve it; absent rows/fields remain incomplete reads.
+                if kind == "area" and not section and any(
+                    _normalize_key(key) in {_normalize_key(k) for k in section_keys}
+                    and str(value).strip() == "None" for key, value in row.items()
+                ):
+                    section = "None"
                 if name and section:
                     assignments[name] = section
             return assignments

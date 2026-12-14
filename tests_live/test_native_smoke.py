@@ -201,7 +201,10 @@ def test_cantilever_analysis_and_results(live_app, live_model, tmp_path, record_
     assert table is not None and table.num_records == 2
     assert m.Results.Setup.DeselectAllCasesAndCombosForOutput() == 0
     record_native("zero_result_joint_displ", m.Results.JointDispl("TIP", 0))
-    assert get_joint_displ(m, "TIP") == []
+    from PySap2000.exceptions import COMError
+    with pytest.raises(COMError) as error:
+        get_joint_displ(m, "TIP")
+    assert error.value.details["native_return_code"] == 1
 
 
 def test_shell_analysis_and_result_arrays(

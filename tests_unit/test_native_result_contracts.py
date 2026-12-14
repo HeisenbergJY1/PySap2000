@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 pytestmark = pytest.mark.smoke
-from PySap2000.exceptions import ResultError
+from PySap2000.exceptions import COMError, ResultError
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "PySap2000"
 CONTRACTS = json.loads(
@@ -54,9 +54,14 @@ def prepare(case, mode):
     result = [1]
     expected = {}
     for index, column in enumerate(columns[1:], 1):
-        value = (
-            f"{column['name']}:1" if "BSTR" in column["type"] else float(100 + index)
-        )
+        if "BSTR" in column["type"]:
+            value = f"{column['name']}:1"
+        elif "VARIANT_BOOL" in column["type"]:
+            value = True
+        elif "c_int" in column["type"]:
+            value = 100 + index
+        else:
+            value = float(100 + index)
         expected[column["name"].replace("_", "").lower()] = value
         result.append([value] if "SAFEARRAY" in column["type"] else value)
     result.append(0)
@@ -68,6 +73,10 @@ def prepare(case, mode):
         )
     elif mode == "error":
         result[-1] = 7
+    elif isinstance(mode, int):
+        # Corrupt exactly one scalar, preserving shape and the other native values.
+        bad = 1.5 if "BSTR" in columns[mode]["type"] else "bad number"
+        result[mode] = [bad] if "SAFEARRAY" in columns[mode]["type"] else bad
     signature = inspect.Signature(
         [
             inspect.Parameter(
@@ -146,6 +155,17 @@ def test_result_reader_rejects_truncated_success(case):
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c[2])
+def test_result_reader_rejects_wrong_column_types(case):
+    for index in range(1, len(case[3])):
+        function, args, _ = prepare(case, index)
+        with pytest.raises(ResultError) as error:
+            function(*args)
+        assert error.value.details["index"] == index
+        assert error.value.details["operation"] == case[2]
+
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c[2])
 def test_result_reader_accepts_zero_rows(case):
     function, args, _ = prepare(case, "empty")
     assert function(*args) == []
@@ -154,7 +174,10 @@ def test_result_reader_accepts_zero_rows(case):
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c[2])
 def test_result_reader_does_not_parse_failure_as_data(case):
     function, args, _ = prepare(case, "error")
-    assert function(*args) == []
+    with pytest.raises(COMError) as error:
+        function(*args)
+    assert error.value.details["native_return_code"] == 7
+    assert error.value.details["operation"] == case[2]
 
 
 def test_known_result_reader_count_is_not_silently_reduced():

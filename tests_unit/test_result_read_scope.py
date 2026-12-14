@@ -285,9 +285,11 @@ def test_native_query_exception_restores_selections_and_does_not_leak_units():
     model = FakeModel()
     original = model.Results.Setup.state()
     model.fail("JointDispl", ("P",), (RuntimeError("query failed"),))
-    with pytest.raises(RuntimeError, match="query failed"):
+    with pytest.raises(PySap2000Error, match="query failed") as failure:
         with scope(model, load_cases=["LIVE"]):
             get_joint_displ(model, "P")
+    assert isinstance(failure.value.__cause__, RuntimeError)
+    assert failure.value.details["operation"] == "Results.JointDispl"
     assert model.Results.Setup.state() == original
     with scope(model, load_cases=["LIVE"]):
         get_joint_displ(model, "P")
@@ -398,18 +400,14 @@ def test_unit_read_failure_restores_selection_before_another_scope():
 
 
 @pytest.mark.parametrize("strict", [False, True])
-def test_native_failure_code_keeps_existing_empty_or_strict_behavior(monkeypatch, strict):
+def test_native_failure_code_is_never_an_empty_result(monkeypatch, strict):
     monkeypatch.setattr(config, "strict_mode", strict)
     model = FakeModel()
     original = model.Results.Setup.state()
     model.fail("JointDispl", ("P",))
-    if strict:
-        with pytest.raises(PySap2000Error):
-            with scope(model, load_cases=["LIVE"]):
-                get_joint_displ(model, "P")
-    else:
+    with pytest.raises(PySap2000Error):
         with scope(model, load_cases=["LIVE"]):
-            assert get_joint_displ(model, "P") == []
+            get_joint_displ(model, "P")
     assert model.Results.Setup.state() == original
 
 

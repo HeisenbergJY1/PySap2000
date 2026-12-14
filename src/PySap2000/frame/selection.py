@@ -9,9 +9,10 @@ SAP2000 API:
 - FrameObj.GetSelected(Name, Selected)
 """
 
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import boolean, com_ret, required_values
 
 
 from typing import List
@@ -65,15 +66,8 @@ def get_frame_selected(
         if get_frame_selected(model, "1"):
             print("The frame is selected")
     """
-    try:
-        result = model.FrameObj.GetSelected(str(frame_name), False)
-        val = com_data(result, 0)
-        if val is not None:
-            return val
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/selection.py")
-        pass
-    return False
+    name = str(frame_name)
+    return required_values("FrameObj.GetSelected", name, lambda: model.FrameObj.GetSelected(name, False), boolean)[0]
 
 
 def select_frame(
@@ -138,7 +132,7 @@ def select_frames(
         select_frames(model, ["1", "2", "3"])
     """
     from PySap2000.com_helper import run_write_steps
-    steps = [(name, lambda n=name: set_frame_selected(model, n, True)) for name in frame_names]
+    steps = [(name, lambda n=name: set_frame_selected(model, n, True)) for name in normalize_names(frame_names)]
     return run_write_steps(steps, context="select_frames")
 
 
@@ -160,7 +154,7 @@ def deselect_frames(
         deselect_frames(model, ["1", "2", "3"])
     """
     from PySap2000.com_helper import run_write_steps
-    steps = [(name, lambda n=name: set_frame_selected(model, n, False)) for name in frame_names]
+    steps = [(name, lambda n=name: set_frame_selected(model, n, False)) for name in normalize_names(frame_names)]
     return run_write_steps(steps, context="deselect_frames")
 
 

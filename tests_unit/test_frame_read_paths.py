@@ -54,46 +54,46 @@ def weight_model():
         FrameObj=SimpleNamespace(GetNameList=Mock(return_value=(2,["F1","F2"],0))),
         DatabaseTables=SimpleNamespace(GetAvailableTables=Mock(return_value=(2,list(tables),list(tables),[1,1],0)),GetTableForDisplayArray=Mock(side_effect=table)),
         PropFrame=SimpleNamespace(GetSectProps=Mock(return_value=(.01,)+(0.,)*11+(0,)),GetTypeOAPI=Mock(return_value=(8,0)),GetRectangle=Mock(return_value=("","Mat",.1,.1,0,"","",0))),
-        PropMaterial=SimpleNamespace(GetWeightAndMass=Mock(side_effect=lambda name:(0.,50. if name=="Mat" else 100.,0))),
+        PropMaterial=SimpleNamespace(GetWeightAndMass=Mock(side_effect=lambda name:(0.,.05 if name=="Mat" else .1,0))),
     )
     return model
 
 
-def test_weight_batch_shares_section_material_reads_and_restores_units():
+def test_weight_batch_shares_section_material_reads_without_setting_units():
     model=weight_model()
     frames=[Frame(no="F1"),Frame(no="F2")]
     assert Frame.calculate_weights_batch(model,frames)=={"F1":5.,"F2":20.}
     assert [f.weight for f in frames]==[5.,20.]
     model.PropFrame.GetSectProps.assert_called_once()
     assert model.PropMaterial.GetWeightAndMass.call_count==2
-    assert model.SetPresentUnits.call_args_list[-1].args==(int(UnitSystem.KN_M_C),)
+    model.SetPresentUnits.assert_not_called()
 
 
 def test_failed_weight_batch_keeps_previous_values():
     model=weight_model()
-    model.PropMaterial.GetWeightAndMass.side_effect=[(0.,50.,0),(0.,0.,5)]
+    model.PropMaterial.GetWeightAndMass.side_effect=[(0.,.05,0),(0.,0.,5)]
     frames=[Frame(no="F1",weight=12.),Frame(no="F2",weight=13.)]
     with pytest.raises(COMError): Frame.calculate_weights_batch(model,frames)
     assert [f.weight for f in frames]==[12.,13.]
-    assert model.SetPresentUnits.call_args_list[-1].args==(int(UnitSystem.KN_M_C),)
+    model.SetPresentUnits.assert_not_called()
 
 
-def test_failed_unit_switch_does_not_calculate_weight():
+def test_invalid_unit_read_does_not_calculate_weight():
     model=weight_model()
-    model.SetPresentUnits.return_value=7
+    model.GetPresentUnits.return_value=99
     with pytest.raises(COMError): Frame.calculate_weights_batch(model,[Frame(no="F1")])
     model.DatabaseTables.GetTableForDisplayArray.assert_not_called()
 
 
 
-def test_section_weight_reads_only_mass_density_in_scoped_units():
+def test_section_weight_reads_only_mass_density_in_display_units():
     from PySap2000.section.frame_section import FrameSection
     model=weight_model()
     section=FrameSection(name="S",material="Mat")
     assert section._calculate_weight_per_meter(model)==pytest.approx(.5)
     model.PropFrame.GetSectProps.assert_called_once_with("S")
     model.PropMaterial.GetWeightAndMass.assert_called_once_with("Mat")
-    assert model.SetPresentUnits.call_args_list[-1].args==(int(UnitSystem.KN_M_C),)
+    model.SetPresentUnits.assert_not_called()
 
 
 def test_light_section_read_skips_weight_computation():
@@ -114,7 +114,7 @@ def test_default_full_frame_reads_preserve_general_and_sd_mass(kind, method, raw
     model.FrameObj.GetPoints = Mock(return_value=("A", "B", 0))
     model.FrameObj.GetSection = Mock(return_value=("S", "", 0))
     model.FrameObj.GetLocalAxes = Mock(return_value=(0., False, 0))
-    model.FrameObj.GetReleases = Mock(return_value=([False] * 6, [False] * 6, 0))
+    model.FrameObj.GetReleases = Mock(return_value=([False] * 6, [False] * 6, [0.] * 6, [0.] * 6, 0))
     model.FrameObj.GetGUID = Mock(return_value=("GUID", 0))
     model.PointObj = SimpleNamespace(GetCoordCartesian=Mock(side_effect=[(0.,0.,0.,0),(10.,0.,0.,0)]))
     model.PropFrame.GetTypeOAPI.return_value = (kind, 0)

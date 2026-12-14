@@ -28,7 +28,7 @@ from PySap2000.loading import (
     get_combo_name_list,
     get_combo_type,
 )
-from PySap2000.com_helper import com_data
+from PySap2000.com_helper import com_data, native_read
 
 
 FRAME_FORCE_COMPONENTS = ("p", "v2", "v3", "t", "m2", "m3")
@@ -65,13 +65,16 @@ def get_frame_force(
         results = get_frame_force(model, "ALL", ItemTypeElm.GROUP_ELM)
     """
     metadata = capture_result_metadata(model, "Results.FrameForce")
-    result = model.Results.FrameForce(
+    result = native_read("Results.FrameForce", name, lambda: model.Results.FrameForce(
         name, int(item_type),
         0, [], [], [], [], [], [], [],
         [], [], [], [], [], []
-    )
+    ))
     
-    num = result_count(result, context="Results.FrameForce", array_indices=range(1, 14), numeric_indices=(2, 4, *range(7, 14)))
+    num = result_count(
+        result, context="Results.FrameForce", array_indices=range(1, 14),
+        string_indices=(1, 3, 5, 6), step_type_index=6,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -91,19 +94,19 @@ def get_frame_force(
         return [
             FrameForceResult(
                 metadata=metadata,
-                obj=obj[i] if obj else "",
-                obj_sta=obj_sta[i] if obj_sta else 0.0,
-                elm=elm[i] if elm else "",
-                elm_sta=elm_sta[i] if elm_sta else 0.0,
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                p=p[i] if p else 0.0,
-                v2=v2[i] if v2 else 0.0,
-                v3=v3[i] if v3 else 0.0,
-                t=t[i] if t else 0.0,
-                m2=m2[i] if m2 else 0.0,
-                m3=m3[i] if m3 else 0.0,
+                obj=obj[i],
+                obj_sta=obj_sta[i],
+                elm=elm[i],
+                elm_sta=elm_sta[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                p=p[i],
+                v2=v2[i],
+                v3=v3[i],
+                t=t[i],
+                m2=m2[i],
+                m3=m3[i],
             )
             for i in range(num)
         ]
@@ -126,14 +129,17 @@ def get_frame_joint_force(
     Returns:
         List of `FrameJointForceResult`.
     """
-    result = model.Results.FrameJointForce(
+    result = native_read("Results.FrameJointForce", name, lambda: model.Results.FrameJointForce(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.FrameJointForce", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+    num = result_count(
+        result, context="Results.FrameJointForce", array_indices=range(1, 13),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -151,18 +157,18 @@ def get_frame_joint_force(
         
         return [
             FrameJointForceResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                f1=f1[i] if f1 else 0.0,
-                f2=f2[i] if f2 else 0.0,
-                f3=f3[i] if f3 else 0.0,
-                m1=m1[i] if m1 else 0.0,
-                m2=m2[i] if m2 else 0.0,
-                m3=m3[i] if m3 else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                f1=f1[i],
+                f2=f2[i],
+                f3=f3[i],
+                m1=m1[i],
+                m2=m2[i],
+                m3=m3[i],
             )
             for i in range(num)
         ]

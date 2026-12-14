@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
 from PySap2000 import Application
-from PySap2000.exceptions import ResultError
+from PySap2000.exceptions import COMError, ResultError
 from PySap2000.global_parameters import UnitSystem
 from PySap2000.results import get_base_react, get_frame_force
 from PySap2000.results.point_results import PointResults
@@ -12,7 +12,9 @@ import PySap2000.results.point_results as point_module
 def test_error_code_equal_to_row_count_is_not_success():
     result = [1, ["DEAD"], [""], [0], [1], [2], [3], [4], [5], [6], 0, 0, 0, 1]
     model = SimpleNamespace(Results=SimpleNamespace(BaseReact=lambda *args: result))
-    assert get_base_react(model) == []
+    with pytest.raises(COMError) as error:
+        get_base_react(model)
+    assert error.value.details["native_return_code"] == 1
 
 
 def test_truncated_success_response_raises_clear_result_error():

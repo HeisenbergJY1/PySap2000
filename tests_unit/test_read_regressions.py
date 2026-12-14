@@ -20,12 +20,21 @@ def test_area_type_comes_from_property_definition():
     model.PropArea.GetTypeOAPI.assert_called_once_with("SHELL")
 
 
-@pytest.mark.parametrize("response", [("", 0), ("SHELL", 8), (), (0,)])
-def test_invalid_area_assignment_is_not_used(response, monkeypatch):
+def test_unassigned_area_has_no_property_type(monkeypatch):
+    monkeypatch.setattr(config, "strict_mode", False)
+    model = SimpleNamespace(AreaObj=Mock(), PropArea=Mock())
+    model.AreaObj.GetProperty.return_value = ("", 0)
+    assert get_area_property_type(model, "A1") == 0
+    model.PropArea.GetTypeOAPI.assert_not_called()
+
+
+@pytest.mark.parametrize("response", [("SHELL", 8), (), (0,)])
+def test_failed_area_assignment_is_never_reported_as_no_property(response, monkeypatch):
     monkeypatch.setattr(config, "strict_mode", False)
     model = SimpleNamespace(AreaObj=Mock(), PropArea=Mock())
     model.AreaObj.GetProperty.return_value = response
-    assert get_area_property_type(model, "A1") == 0
+    with pytest.raises(COMError):
+        get_area_property_type(model, "A1")
     model.PropArea.GetTypeOAPI.assert_not_called()
 
 
@@ -45,11 +54,8 @@ def test_advanced_axes_invalid_and_failed_returns(response, strict, monkeypatch)
     monkeypatch.setattr(config, "strict_mode", strict)
     model = SimpleNamespace(PointObj=Mock())
     model.PointObj.GetLocalAxesAdvanced.return_value = response
-    if strict:
-        with pytest.raises(COMError):
-            get_point_local_axes_advanced(model, "P1")
-    else:
-        assert get_point_local_axes_advanced(model, "P1") is None
+    with pytest.raises(COMError):
+        get_point_local_axes_advanced(model, "P1")
 
 
 def test_recorded_sap2000_26_axes_arrays():

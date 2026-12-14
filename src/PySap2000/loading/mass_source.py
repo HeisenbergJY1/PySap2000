@@ -40,13 +40,13 @@ Usage:
     default_name = MassSource.get_default_name(model)
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
-from PySap2000.com_helper import checked_result, com_data, com_ret
-
 from dataclasses import dataclass, field
-from typing import List, Optional, ClassVar, Union
+from typing import ClassVar, List, Optional
 
+from PySap2000._creation import creation_write
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import com_ret, read_name_list, required_fields, valid_numbers, valid_columns, valid_name
+from PySap2000.contracts import model_operation
 
 
 @dataclass
@@ -104,7 +104,7 @@ class MassSource:
         
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
-        return checked_result(model.SourceMass.SetMassSource(
+        return creation_write(lambda: model.SourceMass.SetMassSource(
             self.name,
             self.mass_from_elements,
             self.mass_from_masses,
@@ -116,38 +116,26 @@ class MassSource:
         ), context="SourceMass.SetMassSource")
     
     def _get(self, model) -> int:
-        """
-        Retrieve mass source data from the model.
-        
-        Args:
-            model: SAP2000 SapModel object
-            
-        Returns:
-            `0` if successful.
-        """
-        result = model.SourceMass.GetMassSource(
-            self.name, False, False, False, False, 0, [], []
+        def valid(elements, masses, loads, default, count, patterns, factors):
+            if not all(type(v) is bool for v in (elements, masses, loads, default)):
+                return False
+            # SAP2000 26 returns a single empty BSTR/double slot for the
+            # default zero-load source. Do not relax other counted APIs.
+            if type(count) is int and count == 0 and patterns == (None,):
+                return factors == (0.0,) and valid_numbers(*factors)
+            return (valid_columns(count, patterns, factors)
+                    and all(map(valid_name, patterns or ())) and valid_numbers(*(factors or ())))
+
+        elements, masses, loads, default, count, patterns, factors = required_fields(
+            "SourceMass.GetMassSource", self.name,
+            lambda: model.SourceMass.GetMassSource(self.name, False, False, False, False, 0, [], []),
+            7, validate=valid,
         )
-        
-        self.mass_from_elements = com_data(result, 0, False)
-        self.mass_from_masses = com_data(result, 1, False)
-        self.mass_from_loads = com_data(result, 2, False)
-        self.is_default = com_data(result, 3, False)
-        num_loads = com_data(result, 4, 0)
-        load_patterns = com_data(result, 5) or []
-        scale_factors = com_data(result, 6) or []
-        ret = com_ret(result)
-        
-        self.loads = []
-        if num_loads > 0 and load_patterns and scale_factors:
-            for i in range(num_loads):
-                self.loads.append(MassSourceLoad(
-                    load_pattern=load_patterns[i],
-                    scale_factor=scale_factors[i]
-                ))
-        
-        return ret if ret is not None else -1
-    
+        self.loads = [MassSourceLoad(load_pattern=patterns[i], scale_factor=factors[i]) for i in range(count)]
+        self.mass_from_elements, self.mass_from_masses = elements, masses
+        self.mass_from_loads, self.is_default = loads, default
+        return 0
+
     def _delete(self, model) -> int:
         """
         Delete a mass source.
@@ -212,6 +200,7 @@ class MassSource:
         return model.SourceMass.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """
         Get the names of all mass sources.
@@ -222,11 +211,7 @@ class MassSource:
         Returns:
             List of mass source names.
         """
-        result = model.SourceMass.GetNameList(0, [])
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-        return []
+        return read_name_list(model, "SourceMass")
     
     @staticmethod
     def get_default_name(model) -> str:
@@ -239,47 +224,24 @@ class MassSource:
         Returns:
             Default mass source name.
         """
-        result = model.SourceMass.GetDefault("")
-        name = com_data(result, 0)
-        return name if name else ""
+        return required_fields(
+            "SourceMass.GetDefault", "SourceMass", lambda: model.SourceMass.GetDefault(""), 1,
+            validate=lambda name: isinstance(name, str),
+        )[0]
     
     @classmethod
-    def get_by_name(cls, model, name: str) -> Optional["MassSource"]:
-        """
-        Get a mass source by name.
-        
-        Args:
-            model: SAP2000 SapModel object
-            name: Mass source name
-            
-        Returns:
-            `MassSource` instance, or `None` if it does not exist.
-        """
-        ms = cls(name=name)
-        ret = ms._get(model)
-        if ret == 0:
-            return ms
-        return None
-    
+    @model_operation(read_only=True)
+    def get_by_name(cls, model, name: str) -> "MassSource":
+        """Read a complete definition or raise COMError; use get_name_list for existence."""
+        item = cls(name=name)
+        item._get(model)
+        return item
+
     @classmethod
+    @model_operation(read_only=True)
     def get_all(cls, model) -> List["MassSource"]:
-        """
-        Get all mass sources.
-        
-        Args:
-            model: SAP2000 SapModel object
-            
-        Returns:
-            List of `MassSource`.
-        """
-        names = cls.get_name_list(model)
-        result = []
-        for name in names:
-            ms = cls.get_by_name(model, name)
-            if ms:
-                result.append(ms)
-        return result
-    
+        return [cls.get_by_name(model, name) for name in cls.get_name_list(model)]
+
     @classmethod
     def get_default(cls, model) -> Optional["MassSource"]:
         """

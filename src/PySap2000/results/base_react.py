@@ -11,7 +11,7 @@ SAP2000 API:
 from ._validation import result_count
 from typing import List
 from .data_classes import BaseReactResult
-from PySap2000.com_helper import com_data
+from PySap2000.com_helper import com_data, native_read
 
 
 def get_base_react(model) -> List[BaseReactResult]:
@@ -36,13 +36,16 @@ def get_base_react(model) -> List[BaseReactResult]:
         for r in results:
             print(f"{r.load_case}: Fx={r.fx}, Fy={r.fy}, Fz={r.fz}")
     """
-    result = model.Results.BaseReact(
+    result = native_read("Results.BaseReact", "results", lambda: model.Results.BaseReact(
         0, [], [], [],
         [], [], [], [], [], [],
         0.0, 0.0, 0.0
-    )
+    ))
     
-    num = result_count(result, context="Results.BaseReact", array_indices=range(1, 10))
+    num = result_count(
+        result, context="Results.BaseReact", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9),
+        string_indices=(1, 2), scalar_indices=(10, 11, 12), step_type_index=2,
+    )
     
     if num > 0:
         load_case = com_data(result, 1)
@@ -54,24 +57,24 @@ def get_base_react(model) -> List[BaseReactResult]:
         mx = com_data(result, 7)
         my = com_data(result, 8)
         mz = com_data(result, 9)
-        gx = com_data(result, 10, 0.0)
-        gy = com_data(result, 11, 0.0)
-        gz = com_data(result, 12, 0.0)
+        gx = com_data(result, 10)
+        gy = com_data(result, 11)
+        gz = com_data(result, 12)
         
         return [
             BaseReactResult(
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                fx=fx[i] if fx else 0.0,
-                fy=fy[i] if fy else 0.0,
-                fz=fz[i] if fz else 0.0,
-                mx=mx[i] if mx else 0.0,
-                my=my[i] if my else 0.0,
-                mz=mz[i] if mz else 0.0,
-                gx=gx if isinstance(gx, (int, float)) else 0.0,
-                gy=gy if isinstance(gy, (int, float)) else 0.0,
-                gz=gz if isinstance(gz, (int, float)) else 0.0,
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                fx=fx[i],
+                fy=fy[i],
+                fz=fz[i],
+                mx=mx[i],
+                my=my[i],
+                mz=mz[i],
+                gx=gx,
+                gy=gy,
+                gz=gz,
             )
             for i in range(num)
         ]

@@ -13,9 +13,11 @@ SAP2000 API:
 - `EditArea.ChangeConnectivity` - Change connectivity
 """
 
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
 
-from PySap2000.com_helper import checked_result, com_data, com_ret
+from PySap2000.com_helper import checked_result, com_ret
+from ._outputs import divided_names, merged_name
 
 from typing import List
 
@@ -28,8 +30,7 @@ def divide_area(
     num_2: int = 2,
     max_size_1: float = 0.0,
     max_size_2: float = 0.0,
-    constrain_points: bool = True,
-    delete_original: bool = True
+    point_on_edge_from_point: bool = False
 ) -> List[str]:
     """
     Divide area objects
@@ -37,31 +38,20 @@ def divide_area(
     Args:
         model: SAP2000 SapModel object
         name: Area object name
-        mesh_type: Mesh type
-            `0` = Divide by count
-            `1` = Divide by max size
-            `2` = Divide by points
+        mesh_type: Native MeshType (1 divides by count)
         num_1: Number of divisions along local-1
         num_2: Number of divisions along local-2
         max_size_1: Maximum size along local-1
         max_size_2: Maximum size along local-2
-        constrain_points: Whether to constrain to existing points
-        delete_original: Whether to delete original objects
+        point_on_edge_from_point: Native PointOnEdgeFromPoint option
         
     Returns:
         List of newly created area object names
     """
-    invalidate_table_metadata(model)
-    invalidate_creation_names(model)
-    result = model.EditArea.Divide(
-        name, mesh_type, num_1, num_2, max_size_1, max_size_2,
-        constrain_points, delete_original, 0, []
-    )
-    num = com_data(result, 0, 0)
-    names = com_data(result, 1, None)
-    if num > 0 and names:
-        return list(names)
-    return []
+    return divided_names(model, "EditArea.Divide", name, lambda: model.EditArea.Divide(
+        name, mesh_type, 0, [], num_1, num_2, max_size_1, max_size_2,
+        False, False, point_on_edge_from_point,
+    ))
 
 
 def expand_shrink_area(model, name: str, offset: float) -> int:
@@ -81,36 +71,20 @@ def expand_shrink_area(model, name: str, offset: float) -> int:
     return com_ret(model.EditArea.ExpandShrink(name, offset), context="EditArea.ExpandShrink")
 
 
-def merge_area(model, names: List[str], delete_original: bool = True) -> str:
+def merge_area(model, names: List[str]) -> str:
     """
     Merge area objects
     
     Args:
         model: SAP2000 SapModel object
         names: Area object names to merge
-        delete_original: Whether to delete original objects
         
     Returns:
-        Newly created area object name
+        Verified merged area name
     """
-    # COM signature: `Merge(NumberAreas, Names)` accepts only count and names.
-    # `delete_original` and `NewAreaName` are output params handled by comtypes.
-    invalidate_table_metadata(model)
-    invalidate_creation_names(model)
-    result = model.EditArea.Merge(len(names), names)
-    # Find the new area object name from return values (string elements).
-    if isinstance(result, str) and result:
-        return result
-    # For `comtypes` list/tuple returns, scan for the new string name.
-    i = 0
-    while True:
-        item = com_data(result, i, None)
-        if item is None:
-            break
-        if isinstance(item, str) and item:
-            return item
-        i += 1
-    return ""
+    targets = normalize_names(names)
+    return merged_name(model, "AreaObj", "EditArea.Merge", targets,
+                       lambda: model.EditArea.Merge(len(targets), targets))
 
 
 def add_point_to_area(model, name: str = "", point_name: str = "") -> int:

@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """
 local_axes.py - Point local-axis helpers.
 
@@ -11,10 +11,20 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import (
+    boolean,
+    checked_result,
+    com_ret,
+    integer,
+    optional_text,
+    required_values,
+    text,
+    valid_numbers,
+    vector,
+)
 
 
-from typing import Tuple, Optional
+from typing import Tuple
 from .enums import ItemType
 
 
@@ -60,7 +70,7 @@ def set_point_local_axes(
 def get_point_local_axes(
     model,
     point_name: str
-) -> Optional[Tuple[float, float, float]]:
+) -> Tuple[float, float, float]:
     """
     Return point local-axis angles.
     
@@ -69,7 +79,7 @@ def get_point_local_axes(
         point_name: Point name
     
     Returns:
-        Angle tuple `(a, b, c)` in degrees, or `None` on failure
+        Angle tuple `(a, b, c)` in degrees
     
     Example:
         angles = get_point_local_axes(model, "1")
@@ -77,17 +87,10 @@ def get_point_local_axes(
             a, b, c = angles
             print(f"Rotation angles: a={a}掳, b={b}掳, c={c}掳")
     """
-    try:
-        result = model.PointObj.GetLocalAxes(str(point_name), 0.0, 0.0, 0.0, False)
-        a = com_data(result, 0)
-        b = com_data(result, 1)
-        c = com_data(result, 2)
-        if a is not None:
-            return (a, b, c)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/local_axes.py")
-        pass
-    return None
+    name = str(point_name)
+    return required_values("PointObj.GetLocalAxes", name,
+                           lambda: model.PointObj.GetLocalAxes(name, 0.0, 0.0, 0.0, False),
+                           valid_numbers, valid_numbers, valid_numbers, boolean)[:3]
 
 
 def set_point_local_axes_advanced(
@@ -157,7 +160,7 @@ def set_point_local_axes_advanced(
 def get_point_local_axes_advanced(
     model,
     point_name: str
-) -> Optional[dict]:
+) -> dict:
     """
     Return advanced local-axis settings for a point.
     
@@ -166,36 +169,25 @@ def get_point_local_axes_advanced(
         point_name: Point name
     
     Returns:
-        Dictionary of advanced settings, or `None` on failure
+        Dictionary of advanced settings
     """
-    try:
-        result = model.PointObj.GetLocalAxesAdvanced(str(point_name))
-        if com_ret(result, context="PointObj.GetLocalAxesAdvanced") != 0:
-            return None
-        if not isinstance(result, (list, tuple)) or len(result) != 13:
-            com_ret(None, context="PointObj.GetLocalAxesAdvanced: expected 12 output fields")
-            return None
-        for index, size in ((3, 2), (4, 2), (5, 3), (9, 2), (10, 2), (11, 3)):
-            if not isinstance(result[index], (tuple, list)) or len(result[index]) != size:
-                com_ret(None, context=f"PointObj.GetLocalAxesAdvanced: invalid array at {index}")
-                return None
-        return {
-            'active': result[0], 'axvec_opt': result[1], 'axcsys': result[2],
-            'axdir': tuple(result[3]), 'axpt': tuple(result[4]), 'axvec': tuple(result[5]),
-            'plane2': result[6], 'plvec_opt': result[7], 'plcsys': result[8],
-            'pldir': tuple(result[9]), 'plpt': tuple(result[10]), 'plvec': tuple(result[11]),
-        }
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/local_axes.py")
-        pass
-    return None
+    name = str(point_name)
+    v = required_values(
+        "PointObj.GetLocalAxesAdvanced", name,
+        lambda: model.PointObj.GetLocalAxesAdvanced(name),
+        boolean, integer, text, vector(2, integer), vector(2, optional_text), vector(3),
+        integer, integer, text, vector(2, integer), vector(2, optional_text), vector(3),
+    )
+    return {"active": v[0], "axvec_opt": v[1], "axcsys": v[2], "axdir": tuple(v[3]),
+            "axpt": tuple(v[4]), "axvec": tuple(v[5]), "plane2": v[6], "plvec_opt": v[7],
+            "plcsys": v[8], "pldir": tuple(v[9]), "plpt": tuple(v[10]), "plvec": tuple(v[11])}
 
 
 def get_point_transformation_matrix(
     model,
     point_name: str,
     is_global: bool = True
-) -> Optional[Tuple[float, ...]]:
+) -> Tuple[float, ...]:
     """
     Return the point transformation matrix.
     
@@ -205,17 +197,9 @@ def get_point_transformation_matrix(
         is_global: `True` for global coordinates, `False` for the present coordinate system
     
     Returns:
-        Nine-value local-to-global transformation matrix, or `None` on failure
+        Nine-value local-to-global transformation matrix
     """
-    try:
-        result = model.PointObj.GetTransformationMatrix(
-            str(point_name), [0.0] * 9, is_global
-        )
-        matrix = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and matrix:
-            return tuple(matrix)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/local_axes.py")
-        pass
-    return None
+    name = str(point_name)
+    values, = required_values("PointObj.GetTransformationMatrix", name,
+                              lambda: model.PointObj.GetTransformationMatrix(name, [0.0] * 9, is_global), vector(9))
+    return tuple(values)

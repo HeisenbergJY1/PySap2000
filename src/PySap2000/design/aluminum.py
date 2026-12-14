@@ -8,7 +8,16 @@ API path: `SapModel.DesignAluminum`
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import (
+    boolean,
+    com_data,
+    com_ret,
+    native_read,
+    required_names,
+    required_scalar,
+    required_values,
+    text,
+)
 
 from typing import List, Union
 
@@ -36,8 +45,8 @@ def get_aluminum_code(model) -> str:
     Returns:
         Code name string
     """
-    result = model.DesignAluminum.GetCode("")
-    return com_data(result, 0, "")
+    return required_values("DesignAluminum.GetCode", "design",
+                           lambda: model.DesignAluminum.GetCode(''), text)[0]
 
 
 def set_aluminum_code(model, code: Union[AluminumDesignCode, str]) -> int:
@@ -102,8 +111,10 @@ def get_aluminum_results_available(model) -> bool:
     Returns:
         `True` if results are available
     """
-    result = model.DesignAluminum.GetResultsAvailable()
-    return bool(com_data(result, 0, result))
+    return required_scalar(
+        "DesignAluminum.GetResultsAvailable", "DesignAluminum",
+        lambda: model.DesignAluminum.GetResultsAvailable(), validate=lambda value: type(value) is bool,
+    )
 
 
 # ============================================================================
@@ -112,9 +123,7 @@ def get_aluminum_results_available(model) -> bool:
 
 def get_aluminum_combo_strength(model) -> List[str]:
     """Load combinations used for strength design"""
-    result = model.DesignAluminum.GetComboStrength(0, [])
-    names = com_data(result, 1)
-    return list(names) if names else []
+    return required_names("DesignAluminum.GetComboStrength", "design", lambda: model.DesignAluminum.GetComboStrength(0, []))
 
 
 def set_aluminum_combo_strength(model, name: str, selected: bool = True) -> int:
@@ -126,9 +135,7 @@ def set_aluminum_combo_strength(model, name: str, selected: bool = True) -> int:
 
 def get_aluminum_combo_deflection(model) -> List[str]:
     """Load combinations used for deflection design"""
-    result = model.DesignAluminum.GetComboDeflection(0, [])
-    names = com_data(result, 1)
-    return list(names) if names else []
+    return required_names("DesignAluminum.GetComboDeflection", "design", lambda: model.DesignAluminum.GetComboDeflection(0, []))
 
 
 def set_aluminum_combo_deflection(model, name: str, selected: bool = True) -> int:
@@ -140,8 +147,8 @@ def set_aluminum_combo_deflection(model, name: str, selected: bool = True) -> in
 
 def get_aluminum_combo_auto_generate(model) -> bool:
     """Whether design combinations are auto-generated"""
-    result = model.DesignAluminum.GetComboAutoGenerate(False)
-    return bool(com_data(result, 0, False))
+    return required_values("DesignAluminum.GetComboAutoGenerate", "design",
+                           lambda: model.DesignAluminum.GetComboAutoGenerate(False), boolean)[0]
 
 
 def set_aluminum_combo_auto_generate(model, auto_generate: bool = True) -> int:
@@ -157,9 +164,7 @@ def set_aluminum_combo_auto_generate(model, auto_generate: bool = True) -> int:
 
 def get_aluminum_design_group(model) -> List[str]:
     """Groups selected for aluminum design"""
-    result = model.DesignAluminum.GetGroup(0, [])
-    names = com_data(result, 1)
-    return list(names) if names else []
+    return required_names("DesignAluminum.GetGroup", "design", lambda: model.DesignAluminum.GetGroup(0, []))
 
 
 def set_aluminum_design_group(model, name: str, selected: bool = True) -> int:
@@ -175,8 +180,8 @@ def set_aluminum_design_group(model, name: str, selected: bool = True) -> int:
 
 def get_aluminum_design_section(model, name: str) -> str:
     """Get the design section assigned to a frame"""
-    result = model.DesignAluminum.GetDesignSection(name, "")
-    return com_data(result, 0, "")
+    return required_values("DesignAluminum.GetDesignSection", name,
+                           lambda: model.DesignAluminum.GetDesignSection(name, ''), text)[0]
 
 
 def set_aluminum_design_section(
@@ -221,26 +226,13 @@ def reset_aluminum_overwrites(model) -> int:
 
 def verify_aluminum_passed(model) -> VerifyPassedResult:
     """Verify aluminum design acceptance"""
-    result = model.DesignAluminum.VerifyPassed(0, 0, 0, [])
-    total_count = com_data(result, 0, 0)
-    failed_count = com_data(result, 1, 0)
-    unchecked_count = com_data(result, 2, 0)
-    names = com_data(result, 3) or []
-    if total_count is not None:
-        return VerifyPassedResult(
-            total_count=total_count,
-            failed_count=failed_count,
-            unchecked_count=unchecked_count,
-            frame_names=list(names) if names else [],
-        )
-    return VerifyPassedResult(0, 0, 0, [])
+    from ._validation import verify_passed
+    return verify_passed("DesignAluminum.VerifyPassed", lambda: model.DesignAluminum.VerifyPassed(0, 0, 0, []))
 
 
 def verify_aluminum_sections(model) -> List[str]:
     """Verify analysis vs. design section assignments"""
-    result = model.DesignAluminum.VerifySections(0, [])
-    names = com_data(result, 1)
-    return list(names) if names else []
+    return required_names("DesignAluminum.VerifySections", "design", lambda: model.DesignAluminum.VerifySections(0, []))
 
 
 # ============================================================================
@@ -264,29 +256,25 @@ def get_aluminum_summary_results(
     Returns:
         List of design results
     """
-    result = model.DesignAluminum.GetSummaryResults(
+    result = native_read("DesignAluminum.GetSummaryResults", name, lambda: model.DesignAluminum.GetSummaryResults(
         name, 0, [], [], [], [], [], [], [], int(item_type)
-    )
+    ))
 
     results = []
     num_items = design_result_count(result, context="DesignAluminum.GetSummaryResults", columns=7, numeric_columns=(2, 3, 4))
     if not num_items or num_items <= 0:
         return results
 
-    frame_names = com_data(result, 1) or []
-    ratios = com_data(result, 2) or []
-    ratio_types = com_data(result, 3) or []
-    locations = com_data(result, 4) or []
-    combo_names = com_data(result, 5) or []
-    error_summaries = com_data(result, 6) or []
-    warning_summaries = com_data(result, 7) or []
+    frame_names = com_data(result, 1)
+    ratios = com_data(result, 2)
+    ratio_types = com_data(result, 3)
+    locations = com_data(result, 4)
+    combo_names = com_data(result, 5)
+    error_summaries = com_data(result, 6)
+    warning_summaries = com_data(result, 7)
 
     for i in range(num_items):
-        try:
-            ratio_type_val = ratio_types[i]
-            ratio_type = RatioType(ratio_type_val)
-        except ValueError:
-            ratio_type = RatioType.NONE
+        ratio_type = RatioType(ratio_types[i])
 
         results.append(AluminumSummaryResult(
             frame_name=frame_names[i],

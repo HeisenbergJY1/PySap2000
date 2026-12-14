@@ -21,18 +21,26 @@ Usage:
     cable.set_modifiers(model, area_modifier=1.0, mass_modifier=1.5, weight_modifier=1.5)
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import com_data, com_ret, commit_write, propagate_com_error
-from PySap2000.structure_core._state import modifier_state
-
-
-
 from dataclasses import dataclass, field
-from typing import Optional, List, ClassVar
-from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
+from typing import ClassVar, List, Optional
 
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import (
+    com_ret,
+    commit_write,
+    integer,
+    optional_text,
+    propagate_com_error,
+    read_name_list,
+    required_values,
+    valid_name,
+    valid_numbers,
+    vector,
+)
+from PySap2000.contracts import model_operation
+from PySap2000.structure_core._state import modifier_state
 
 
 @dataclass
@@ -109,16 +117,7 @@ class CableSection:
         Returns:
             List of `CableSection`.
         """
-        names = cls.get_name_list(model)
-        props = []
-        for name in names:
-            try:
-                prop = cls.get_by_name(model, name)
-                props.append(prop)
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="section/cable_section.py")
-                pass
-        return props
+        return [cls.get_by_name(model, name) for name in cls.get_name_list(model)]
     
     @staticmethod
     def get_count(model) -> int:
@@ -126,11 +125,10 @@ class CableSection:
         return model.PropCable.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """Get the list of cable section names."""
-        result = model.PropCable.GetNameList(0, [])
-        names = com_data(result, 1)
-        return list(names) if names else []
+        return read_name_list(model, "PropCable")
 
     def set_modifiers(self, model, area_modifier: float = None, 
                       mass_modifier: float = None, 
@@ -160,12 +158,9 @@ class CableSection:
     
     def get_modifiers(self, model) -> 'CableSection':
         """Get cable section modifiers."""
-        result = model.PropCable.GetModifiers(self.name, [0.0, 0.0, 0.0])
-        modifiers = com_data(result, 0)
-        if isinstance(modifiers, (list, tuple)) and len(modifiers) >= 3:
-            self.area_modifier = modifiers[0]
-            self.mass_modifier = modifiers[1]
-            self.weight_modifier = modifiers[2]
+        values, = required_values("PropCable.GetModifiers", self.name,
+                                  lambda: model.PropCable.GetModifiers(self.name, [0.0] * 3), vector(3))
+        self.area_modifier, self.mass_modifier, self.weight_modifier = values
         return self
     
     def change_name(self, model, new_name: str) -> int:
@@ -181,24 +176,10 @@ class CableSection:
     
     def _get(self, model) -> 'CableSection':
         """Load cable section data from SAP2000."""
-        result = model.PropCable.GetProp(self.name)
-        
-        if com_data(result, 0) is not None and com_data(result, 5) is not None:
-            self.material = com_data(result, 0, default="") or ""
-            self.area = com_data(result, 1, default=0.0)
-            self.color = com_data(result, 2, default=-1)
-            self.notes = com_data(result, 3, default="") or ""
-            self.guid = com_data(result, 4) or None
-            ret = com_data(result, 5, default=-1)
-            
-            if ret != 0:
-                from PySap2000.exceptions import SectionError
-                raise SectionError(f"Cable section {self.name} does not exist")
-        else:
-            from PySap2000.exceptions import SectionError
-            raise SectionError(f"Failed to get cable section {self.name}")
-        
+        values = required_values("PropCable.GetProp", self.name, lambda: model.PropCable.GetProp(self.name),
+                                 valid_name, valid_numbers, integer, optional_text, optional_text)
         self.get_modifiers(model)
+        self.material, self.area, self.color, self.notes, self.guid = values
         return self
     
     def _create(self, model) -> int:
@@ -210,19 +191,17 @@ class CableSection:
                 existing = creation_names(model, self._object_type)
                 if self.name in existing:
                     _log.warning(f"CableSection '{self.name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="section/cable_section.py")
                 pass
         if self.material:
-            result = model.PropMaterial.GetNameList(0, [])
-            mat_names_data = com_data(result, 1)
-            mat_names = list(mat_names_data) if mat_names_data else []
+            mat_names = read_name_list(model, "PropMaterial")
             if self.material not in mat_names:
                 _log.warning(f"Material '{self.material}' not found")
         
         invalidate_table_metadata(model)
-        return com_ret(model.PropCable.SetProp(
+        return creation_write(lambda: model.PropCable.SetProp(
             self.name, self.material, self.area,
             self.color, self.notes, self.guid or ""
         ), context="PropCable.SetProp")

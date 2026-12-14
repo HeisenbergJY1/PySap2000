@@ -14,7 +14,7 @@ Note:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, read_name_list, required_rows, valid_name
 
 
 from typing import List
@@ -84,24 +84,11 @@ def get_point_constraint(
         for c in constraints:
             print(f"Point {c.point_name} belongs to constraint {c.constraint_name}")
     """
-    assignments = []
-    try:
-        result = model.PointObj.GetConstraint(
-            str(point_name), 0, [], [], item_type
-        )
-        num_items = com_data(result, 0, 0)
-        point_names = com_data(result, 1, [])
-        constraint_names = com_data(result, 2, [])
-        
-        for i in range(num_items):
-            assignments.append(PointConstraintAssignment(
-                point_name=point_names[i] if point_names else str(point_name),
-                constraint_name=constraint_names[i] if constraint_names else ""
-            ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/constraint.py")
-        pass
-    return assignments
+    name = str(point_name)
+    return required_rows(
+        "PointObj.GetConstraint", name, lambda: model.PointObj.GetConstraint(name, 0, [], [], item_type),
+        (valid_name, valid_name), PointConstraintAssignment,
+    )
 
 
 def delete_point_constraint(
@@ -145,20 +132,5 @@ def get_points_in_constraint(
         points = get_points_in_constraint(model, "Diaph1")
         print(f"Diaphragm Diaph1 contains {len(points)} points")
     """
-    points_in_constraint = []
-    
-    # Get all point names.
-    result = model.PointObj.GetNameList(0, [])
-    names = com_data(result, 1)
-    if not names:
-        return points_in_constraint
-    
-    # Check each point for the requested constraint.
-    for name in names:
-        constraints = get_point_constraint(model, name)
-        for c in constraints:
-            if c.constraint_name == constraint_name:
-                points_in_constraint.append(name)
-                break
-    
-    return points_in_constraint
+    return [name for name in read_name_list(model, "PointObj")
+            if any(c.constraint_name == constraint_name for c in get_point_constraint(model, name))]

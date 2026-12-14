@@ -19,9 +19,10 @@ Usage:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import com_ret, required_fields, valid_numbers
+from PySap2000.contracts import model_operation
 
-from typing import Optional, Tuple
+from typing import Tuple
 from .enums import ItemType
 from .data_classes import FrameSectionNonPrismaticData
 
@@ -73,6 +74,7 @@ def set_frame_section(
     ), context="FrameObj.SetSection")
 
 
+@model_operation(read_only=True)
 def get_frame_section(model, frame_name: str) -> str:
     """
     Get the assigned section property name of a frame.
@@ -88,10 +90,10 @@ def get_frame_section(model, frame_name: str) -> str:
         section = get_frame_section(model, "1")
         print(f"Section of frame 1: {section}")
     """
-    result = model.FrameObj.GetSection(str(frame_name))
-    return com_data(result, 0, "") or ""
+    return get_frame_section_info(model, frame_name)[0]
 
 
+@model_operation(read_only=True)
 def get_frame_section_info(model, frame_name: str) -> Tuple[str, str]:
     """
     Get section assignment details for a frame, including auto-select data.
@@ -110,8 +112,16 @@ def get_frame_section_info(model, frame_name: str) -> Tuple[str, str]:
         if auto_list:
             print(f"Auto-select list in use: {auto_list}")
     """
-    result = model.FrameObj.GetSection(str(frame_name))
-    return (com_data(result, 0, "") or "", com_data(result, 1, "") or "")
+    name = str(frame_name)
+    return required_fields("FrameObj.GetSection", name, lambda: model.FrameObj.GetSection(name), 2,
+                           validate=lambda section, auto: isinstance(section, str) and isinstance(auto, str))
+
+
+@model_operation(read_only=True)
+def get_frame_assignment_name(model, frame_name: str) -> str:
+    """Return the controlling property, not the current design choice in a list."""
+    section, auto = get_frame_section_info(model, frame_name)
+    return section if auto in ("", "None") else auto
 
 
 def set_frame_material_overwrite(
@@ -166,8 +176,10 @@ def get_frame_material_overwrite(model, frame_name: str) -> str:
         else:
             print("Using the section material")
     """
-    result = model.FrameObj.GetMaterialOverwrite(str(frame_name))
-    material = com_data(result, 0, "") or ""
+    material, = required_fields(
+        "FrameObj.GetMaterialOverwrite", str(frame_name), lambda: model.FrameObj.GetMaterialOverwrite(str(frame_name)), 1,
+        validate=lambda value: isinstance(value, str),
+    )
     # SAP2000 may return the literal string "None" to indicate no override.
     if material == "None":
         return ""
@@ -222,8 +234,10 @@ def get_frame_material_temperature(model, frame_name: str) -> Tuple[float, str]:
         temp, pattern = get_frame_material_temperature(model, "1")
         print(f"Temperature: {temp}, pattern: {pattern}")
     """
-    result = model.FrameObj.GetMatTemp(str(frame_name))
-    return (com_data(result, 0, 0.0), com_data(result, 1, "") or "")
+    return required_fields(
+        "FrameObj.GetMatTemp", str(frame_name), lambda: model.FrameObj.GetMatTemp(str(frame_name)), 2,
+        validate=lambda t, pattern: valid_numbers(t) and isinstance(pattern, str),
+    )
 
 
 def get_frame_section_nonprismatic(
@@ -244,23 +258,17 @@ def get_frame_section_nonprismatic(
         `FrameSectionNonPrismaticData` instance.
     
     Raises:
-        ValueError: The frame does not have a nonprismatic section assignment.
+        COMError: The nonprismatic assignment cannot be read.
     
     Example:
         data = get_frame_section_nonprismatic(model, "876")
         print(f"Nonprismatic property: {data.prop_name}, total length: {data.total_length}")
     """
-    result = model.FrameObj.GetSectionNonPrismatic(
-        str(frame_name), "", 0.0, 0.0
+    prop, length, start = required_fields(
+        "FrameObj.GetSectionNonPrismatic", str(frame_name),
+        lambda: model.FrameObj.GetSectionNonPrismatic(str(frame_name), "", 0.0, 0.0), 3,
+        validate=lambda p, length, start: isinstance(p, str) and bool(p.strip()) and valid_numbers(length, start),
     )
-    ret = com_ret(result)
-    if ret != 0:
-        raise ValueError(
-            f"Frame {frame_name} has no nonprismatic section assignment or the query failed"
-        )
     return FrameSectionNonPrismaticData(
-        frame_name=frame_name,
-        prop_name=com_data(result, 0, "") or "",
-        total_length=com_data(result, 1, 0.0),
-        rel_start_loc=com_data(result, 2, 0.0),
+        frame_name=frame_name, prop_name=prop, total_length=length, rel_start_loc=start,
     )

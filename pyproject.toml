@@ -56,9 +56,9 @@ local-gui = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/JIANGYAO-AISA/PySap2000"
-Repository = "https://github.com/JIANGYAO-AISA/PySap2000"
-Issues = "https://github.com/JIANGYAO-AISA/PySap2000/issues"
+Homepage = "https://github.com/HeisenbergJY1/PySap2000"
+Repository = "https://github.com/HeisenbergJY1/PySap2000"
+Issues = "https://github.com/HeisenbergJY1/PySap2000/issues"
 
 [tool.uv]
 default-groups = ["dev"]
@@ -80,6 +80,8 @@ packages = [
     "PySap2000.geometry",
     "PySap2000.global_parameters",
     "PySap2000.group",
+    "PySap2000.inspection",
+    "PySap2000.comparison",
     "PySap2000.link",
     "PySap2000.loading",
     "PySap2000.loading.functions",

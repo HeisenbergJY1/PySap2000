@@ -8,7 +8,16 @@ API path: `SapModel.DesignConcrete`
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import (
+    boolean,
+    com_data,
+    com_ret,
+    native_read,
+    required_names,
+    required_scalar,
+    required_values,
+    text,
+)
 
 from typing import List, Union
 
@@ -36,8 +45,8 @@ def get_concrete_code(model) -> str:
     Returns:
         Code name string
     """
-    result = model.DesignConcrete.GetCode("")
-    return com_data(result, 0, "")
+    return required_values("DesignConcrete.GetCode", "design",
+                           lambda: model.DesignConcrete.GetCode(''), text)[0]
 
 
 def set_concrete_code(model, code: Union[ConcreteDesignCode, str]) -> int:
@@ -102,8 +111,10 @@ def get_concrete_results_available(model) -> bool:
     Returns:
         `True` if results are available
     """
-    result = model.DesignConcrete.GetResultsAvailable()
-    return bool(com_data(result, 0, result))
+    return required_scalar(
+        "DesignConcrete.GetResultsAvailable", "DesignConcrete",
+        lambda: model.DesignConcrete.GetResultsAvailable(), validate=lambda value: type(value) is bool,
+    )
 
 
 # ============================================================================
@@ -119,11 +130,7 @@ def get_concrete_combo_strength(model) -> List[str]:
     Returns:
         List of load combination names
     """
-    result = model.DesignConcrete.GetComboStrength(0, [])
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    return required_names("DesignConcrete.GetComboStrength", "design", lambda: model.DesignConcrete.GetComboStrength(0, []))
 
 
 def set_concrete_combo_strength(model, name: str, selected: bool = True) -> int:
@@ -151,8 +158,8 @@ def get_concrete_combo_auto_generate(model) -> bool:
     Returns:
         `True` if auto-generated
     """
-    result = model.DesignConcrete.GetComboAutoGenerate(False)
-    return bool(com_data(result, 0, False))
+    return required_values("DesignConcrete.GetComboAutoGenerate", "design",
+                           lambda: model.DesignConcrete.GetComboAutoGenerate(False), boolean)[0]
 
 
 def set_concrete_combo_auto_generate(model, auto_generate: bool = True) -> int:
@@ -220,8 +227,8 @@ def get_concrete_design_section(model, name: str) -> str:
     Returns:
         Design section name
     """
-    result = model.DesignConcrete.GetDesignSection(name, "")
-    return com_data(result, 0, "")
+    return required_values("DesignConcrete.GetDesignSection", name,
+                           lambda: model.DesignConcrete.GetDesignSection(name, ''), text)[0]
 
 
 def set_concrete_design_section(
@@ -279,19 +286,8 @@ def verify_concrete_passed(model) -> VerifyPassedResult:
     Returns:
         Verification result
     """
-    result = model.DesignConcrete.VerifyPassed(0, 0, 0, [])
-    total_count = com_data(result, 0, 0)
-    failed_count = com_data(result, 1, 0)
-    unchecked_count = com_data(result, 2, 0)
-    names = com_data(result, 3) or []
-    if total_count is not None:
-        return VerifyPassedResult(
-            total_count=total_count,
-            failed_count=failed_count,
-            unchecked_count=unchecked_count,
-            frame_names=list(names) if names else [],
-        )
-    return VerifyPassedResult(0, 0, 0, [])
+    from ._validation import verify_passed
+    return verify_passed("DesignConcrete.VerifyPassed", lambda: model.DesignConcrete.VerifyPassed(0, 0, 0, []))
 
 
 def verify_concrete_sections(model) -> List[str]:
@@ -303,11 +299,7 @@ def verify_concrete_sections(model) -> List[str]:
     Returns:
         Frame names with mismatched sections
     """
-    result = model.DesignConcrete.VerifySections(0, [])
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    return required_names("DesignConcrete.VerifySections", "design", lambda: model.DesignConcrete.VerifySections(0, []))
 
 
 # ============================================================================
@@ -329,29 +321,29 @@ def get_concrete_summary_results_beam(
     Returns:
         List of beam design results
     """
-    result = model.DesignConcrete.GetSummaryResultsBeam(
+    result = native_read("DesignConcrete.GetSummaryResultsBeam", name, lambda: model.DesignConcrete.GetSummaryResultsBeam(
         name, 0, [], [], [], [], [], [], [], [], [], [], [], [], [], int(item_type)
-    )
+    ))
 
     results = []
     num_items = design_result_count(result, context="DesignConcrete.GetSummaryResultsBeam", columns=14, numeric_columns=(2, 4, 6, 8, 10, 12))
     if not num_items or num_items <= 0:
         return results
 
-    frame_names = com_data(result, 1) or []
-    locations = com_data(result, 2) or []
-    top_combos = com_data(result, 3) or []
-    top_areas = com_data(result, 4) or []
-    bot_combos = com_data(result, 5) or []
-    bot_areas = com_data(result, 6) or []
-    vmajor_combos = com_data(result, 7) or []
-    vmajor_areas = com_data(result, 8) or []
-    tl_combos = com_data(result, 9) or []
-    tl_areas = com_data(result, 10) or []
-    tt_combos = com_data(result, 11) or []
-    tt_areas = com_data(result, 12) or []
-    error_summaries = com_data(result, 13) or []
-    warning_summaries = com_data(result, 14) or []
+    frame_names = com_data(result, 1)
+    locations = com_data(result, 2)
+    top_combos = com_data(result, 3)
+    top_areas = com_data(result, 4)
+    bot_combos = com_data(result, 5)
+    bot_areas = com_data(result, 6)
+    vmajor_combos = com_data(result, 7)
+    vmajor_areas = com_data(result, 8)
+    tl_combos = com_data(result, 9)
+    tl_areas = com_data(result, 10)
+    tt_combos = com_data(result, 11)
+    tt_areas = com_data(result, 12)
+    error_summaries = com_data(result, 13)
+    warning_summaries = com_data(result, 14)
 
     for i in range(num_items):
         results.append(ConcreteBeamResult(
@@ -389,34 +381,30 @@ def get_concrete_summary_results_column(
     Returns:
         List of column design results
     """
-    result = model.DesignConcrete.GetSummaryResultsColumn(
+    result = native_read("DesignConcrete.GetSummaryResultsColumn", name, lambda: model.DesignConcrete.GetSummaryResultsColumn(
         name, 0, [], [], [], [], [], [], [], [], [], [], [], [], int(item_type)
-    )
+    ))
 
     results = []
     num_items = design_result_count(result, context="DesignConcrete.GetSummaryResultsColumn", columns=12, numeric_columns=(2, 3, 5, 6, 8, 10))
     if not num_items or num_items <= 0:
         return results
 
-    frame_names = com_data(result, 1) or []
-    my_options = com_data(result, 2) or []
-    locations = com_data(result, 3) or []
-    pmm_combos = com_data(result, 4) or []
-    pmm_areas = com_data(result, 5) or []
-    pmm_ratios = com_data(result, 6) or []
-    vmajor_combos = com_data(result, 7) or []
-    av_majors = com_data(result, 8) or []
-    vminor_combos = com_data(result, 9) or []
-    av_minors = com_data(result, 10) or []
-    error_summaries = com_data(result, 11) or []
-    warning_summaries = com_data(result, 12) or []
+    frame_names = com_data(result, 1)
+    my_options = com_data(result, 2)
+    locations = com_data(result, 3)
+    pmm_combos = com_data(result, 4)
+    pmm_areas = com_data(result, 5)
+    pmm_ratios = com_data(result, 6)
+    vmajor_combos = com_data(result, 7)
+    av_majors = com_data(result, 8)
+    vminor_combos = com_data(result, 9)
+    av_minors = com_data(result, 10)
+    error_summaries = com_data(result, 11)
+    warning_summaries = com_data(result, 12)
 
     for i in range(num_items):
-        try:
-            opt_val = my_options[i]
-            design_opt = ColumnDesignOption(opt_val)
-        except ValueError:
-            design_opt = ColumnDesignOption.CHECK
+        design_opt = ColumnDesignOption(my_options[i])
 
         results.append(ConcreteColumnResult(
             frame_name=frame_names[i],
@@ -453,26 +441,26 @@ def get_concrete_summary_results_joint(
     Returns:
         List of joint design results
     """
-    result = model.DesignConcrete.GetSummaryResultsJoint(
+    result = native_read("DesignConcrete.GetSummaryResultsJoint", name, lambda: model.DesignConcrete.GetSummaryResultsJoint(
         name, 0, [], [], [], [], [], [], [], [], [], [], [], int(item_type)
-    )
+    ))
 
     results = []
     num_items = design_result_count(result, context="DesignConcrete.GetSummaryResultsJoint", columns=11, numeric_columns=(3, 5, 7, 9))
     if not num_items or num_items <= 0:
         return results
 
-    frame_names = com_data(result, 1) or []
-    lc_js_major = com_data(result, 2) or []
-    js_major = com_data(result, 3) or []
-    lc_js_minor = com_data(result, 4) or []
-    js_minor = com_data(result, 5) or []
-    lc_bcc_major = com_data(result, 6) or []
-    bcc_major = com_data(result, 7) or []
-    lc_bcc_minor = com_data(result, 8) or []
-    bcc_minor = com_data(result, 9) or []
-    error_summaries = com_data(result, 10) or []
-    warning_summaries = com_data(result, 11) or []
+    frame_names = com_data(result, 1)
+    lc_js_major = com_data(result, 2)
+    js_major = com_data(result, 3)
+    lc_js_minor = com_data(result, 4)
+    js_minor = com_data(result, 5)
+    lc_bcc_major = com_data(result, 6)
+    bcc_major = com_data(result, 7)
+    lc_bcc_minor = com_data(result, 8)
+    bcc_minor = com_data(result, 9)
+    error_summaries = com_data(result, 10)
+    warning_summaries = com_data(result, 11)
 
     for i in range(num_items):
         results.append(ConcreteJointResult(

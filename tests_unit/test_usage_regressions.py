@@ -34,7 +34,8 @@ def usage_model(kind="Frame", shape=6, density=7850.):
     model.PropCable=Mock()
     model.PropCable.GetProp.return_value=("MAT",.01,0,"","",0)
     model.PropMaterial=Mock()
-    model.PropMaterial.GetWeightAndMass.return_value=(density*9.80665,density,0)
+    model.PropMaterial.GetTypeOAPI.return_value=(1,0,0)
+    model.PropMaterial.GetWeightAndMass.return_value=(density*.00980665,density/1000,0)
     model.tables=tables
     return model
 
@@ -47,20 +48,20 @@ def test_usage_native_shapes_units_and_density(cls,kind,shape,density):
     result=cls.calculate(model,group_by="material")
     assert result.total == pytest.approx(.01*10*density)
     assert result.by_material == {"MAT":pytest.approx(.01*10*density)}
-    assert model.SetPresentUnits.call_args_list[-1].args == (int(UnitSystem.KN_M_C),)
+    model.SetPresentUnits.assert_not_called()
 
 
 @pytest.mark.parametrize("cls,kind",[(SteelUsage,"Frame"),(CableUsage,"Cable")])
-def test_unit_switch_failure_aborts_before_table_read(cls,kind):
+def test_unit_read_failure_aborts_before_table_read(cls,kind):
     model=usage_model(kind)
-    model.SetPresentUnits.return_value=5
+    model.GetPresentUnits.side_effect=RuntimeError("unit read failed")
     with pytest.raises(COMError): cls.calculate(model)
     model.DatabaseTables.GetTableForDisplayArray.assert_not_called()
 
 
 @pytest.mark.parametrize("cls,kind",[(SteelUsage,"Frame"),(CableUsage,"Cable")])
 @pytest.mark.parametrize("failure",["table","section","material","field","row"])
-def test_required_data_failure_is_visible_and_restores_units(cls,kind,failure):
+def test_required_data_failure_is_visible_without_unit_changes(cls,kind,failure):
     model=usage_model(kind)
     if failure=="table": model.DatabaseTables.GetTableForDisplayArray.side_effect=RuntimeError("missing")
     if failure=="section":
@@ -72,7 +73,7 @@ def test_required_data_failure_is_visible_and_restores_units(cls,kind,failure):
     with pytest.raises(COMError) as raised: cls.calculate(model)
     assert "operation" in raised.value.details
     assert "object" in raised.value.details
-    assert model.SetPresentUnits.call_args_list[-1].args == (int(UnitSystem.KN_M_C),)
+    model.SetPresentUnits.assert_not_called()
 
 
 @pytest.mark.parametrize("cls,kind,argument",[(SteelUsage,"Frame","frame_names"),(CableUsage,"Cable","cable_names")])
@@ -89,7 +90,25 @@ def test_frame_material_override_precedes_section_material():
     model.tables["Frame Section Assignments"][1][-1]="OVERRIDE"
     result=SteelUsage.calculate(model,group_by="material")
     assert result.by_material == {"OVERRIDE":pytest.approx(785.)}
+    model.PropMaterial.GetTypeOAPI.assert_called_once_with("OVERRIDE")
     model.PropMaterial.GetWeightAndMass.assert_called_once_with("OVERRIDE")
+
+
+@pytest.mark.parametrize("cls,kind,arg", [(SteelUsage, "Frame", "frame_names"), (CableUsage, "Cable", "cable_names")])
+def test_usage_selection_is_by_distinct_names(cls, kind, arg):
+    model = usage_model(kind)
+    for selection in ("OBJ", iter(["OBJ", "OBJ"])):
+        assert cls.calculate(model, **{arg: selection}).total == pytest.approx(785.)
+    assert cls.calculate(None, **{arg: iter(())}).total == 0
+    for invalid in (" ", [None], [False]):
+        with pytest.raises((ValueError, TypeError)):
+            cls.calculate(None, **{arg: invalid})
+    with pytest.raises(COMError) as error:
+        cls.calculate(model, **{arg: "MISSING"})
+    assert error.value.details["object"] == ["MISSING"]
+    model.SetPresentUnits.assert_not_called()
+    if kind == "Cable":
+        model.PropMaterial.GetTypeOAPI.assert_not_called()
 
 
 @pytest.mark.parametrize("cls,kind",[(SteelUsage,"Frame"),(CableUsage,"Cable")])
@@ -98,6 +117,7 @@ def test_real_table_samples_replay_offline(cls,kind):
     from pathlib import Path
     sample=json.loads((Path(__file__).parent/"fixtures/sap2000_26_p0_responses.json").read_text())
     model=usage_model(kind)
+    model.GetPresentUnits.return_value=int(UnitSystem.N_M_C)  # recorded native payload
     prefix="frame" if kind=="Frame" else "cable"
     raw_connectivity=sample["usage_"+prefix+"_connectivity"]
     raw_assignments=sample["usage_"+prefix+"_assignments"]

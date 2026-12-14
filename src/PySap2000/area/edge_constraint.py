@@ -7,7 +7,7 @@ Wraps SAP2000 `AreaObj` edge-constraint APIs.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import boolean, com_ret, required_values
 
 
 from .enums import ItemType
@@ -62,15 +62,8 @@ def get_area_edge_constraint(
         has_constraint = get_area_edge_constraint(model, "1")
         print(f"Edge constraint: {'enabled' if has_constraint else 'disabled'}")
     """
-    try:
-        result = model.AreaObj.GetEdgeConstraint(str(area_name), False)
-        val = com_data(result, 0)
-        if val is not None:
-            return val
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/edge_constraint.py")
-        pass
-    return False
+    name = str(area_name)
+    return required_values("AreaObj.GetEdgeConstraint", name, lambda: model.AreaObj.GetEdgeConstraint(name, False), boolean)[0]
 
 
 def enable_area_edge_constraint(

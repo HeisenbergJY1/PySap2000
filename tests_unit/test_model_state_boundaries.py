@@ -40,3 +40,17 @@ def test_table_cache_does_not_keep_model_alive():
     del model
     gc.collect()
     assert reference() is None
+
+
+def test_sdk_model_generation_advances_only_after_successful_replacement():
+    model = Model()
+    app = object.__new__(Application)
+    app._model = model
+    app._model_generation = 0
+    assert app.new_model() == 0
+    assert app._model_generation == 1
+    model.InitializeNewModel = lambda *args: 7
+    assert app.new_model() == 7
+    assert app._model_generation == 1
+    assert app.open_model("replacement.sdb") == 0
+    assert app._model_generation == 2

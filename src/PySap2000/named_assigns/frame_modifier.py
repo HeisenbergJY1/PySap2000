@@ -25,11 +25,13 @@ Modifier array (8 values):
 - [7] weight: Weight
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
 from dataclasses import dataclass
-from typing import List, Optional, ClassVar
-from PySap2000.com_helper import com_ret, com_data
+from typing import ClassVar, List, Optional
+
+from PySap2000._creation import creation_write
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import com_ret, read_name_list, required_values, vector
+from PySap2000.contracts import model_operation
 
 
 @dataclass
@@ -89,12 +91,11 @@ class NamedFrameModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
-        return com_ret(model.NamedAssign.ModifierFrame.SetModifiers(
+        return creation_write(lambda: model.NamedAssign.ModifierFrame.SetModifiers(
             self.name, self.to_list()
-        ))
+        ), context="NamedAssign.ModifierFrame.SetModifiers")
     
     def _get(self, model) -> int:
         """
@@ -106,22 +107,12 @@ class NamedFrameModifier:
         Returns:
             `0` on success
         """
-        result = model.NamedAssign.ModifierFrame.GetModifiers(
-            self.name, [0.0] * 8
+        values, = required_values(
+            "NamedAssign.ModifierFrame.GetModifiers", self.name,
+            lambda: model.NamedAssign.ModifierFrame.GetModifiers(self.name, [0.0] * 8), vector(8),
         )
-        
-        values = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and values and len(values) >= 8:
-            self.area = values[0]
-            self.shear_2 = values[1]
-            self.shear_3 = values[2]
-            self.torsion = values[3]
-            self.inertia_22 = values[4]
-            self.inertia_33 = values[5]
-            self.mass = values[6]
-            self.weight = values[7]
-        return ret if isinstance(ret, int) else -1
+        self.area, self.shear_2, self.shear_3, self.torsion, self.inertia_22, self.inertia_33, self.mass, self.weight = values
+        return 0
     
     def _delete(self, model) -> int:
         """
@@ -133,7 +124,6 @@ class NamedFrameModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         return com_ret(model.NamedAssign.ModifierFrame.Delete(self.name))
@@ -149,7 +139,6 @@ class NamedFrameModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         ret = com_ret(model.NamedAssign.ModifierFrame.ChangeName(self.name, new_name))
@@ -163,13 +152,10 @@ class NamedFrameModifier:
         return model.NamedAssign.ModifierFrame.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """Get all modifier names"""
-        result = model.NamedAssign.ModifierFrame.GetNameList(0, [])
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-        return []
+        return read_name_list(model, "NamedAssign.ModifierFrame")
     
     @classmethod
     def get_by_name(cls, model, name: str) -> Optional["NamedFrameModifier"]:

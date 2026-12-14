@@ -1,5 +1,8 @@
 include LICENSE
 include README.md
+include CHANGELOG.md
+include ENGINEERING_EVIDENCE.md
+include RELEASE.md
 include src/PySap2000/py.typed
 include pyproject.toml
 

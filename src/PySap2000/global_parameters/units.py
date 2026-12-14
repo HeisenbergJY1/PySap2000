@@ -22,14 +22,15 @@ Usage:
     db_units = Units.get_database_units(model)
 """
 
-from PySap2000._mutation import invalidate_table_metadata
-
 from contextlib import contextmanager
 from enum import IntEnum
+from numbers import Integral
+from typing import Optional
+
+from PySap2000._mutation import invalidate_table_metadata
 from PySap2000.com_helper import com_ret
 from PySap2000.exceptions import COMError
 from PySap2000.logger import get_logger
-from typing import Optional
 
 
 class UnitSystem(IntEnum):
@@ -96,8 +97,15 @@ class Units:
         Returns:
             Active `UnitSystem`.
         """
-        result = model.GetPresentUnits()
-        return UnitSystem(result)
+        try:
+            result = model.GetPresentUnits()
+            if isinstance(result, bool) or not isinstance(result, Integral):
+                raise ValueError(f"Invalid unit identifier: {result!r}")
+            return UnitSystem(result)
+        except Exception as exc:
+            raise COMError("Cannot determine display units", details={
+                "operation": "GetPresentUnits", "context": "GetPresentUnits", "error": str(exc),
+            }) from exc
     
     @staticmethod
     def set_present_units(model, units: UnitSystem) -> int:

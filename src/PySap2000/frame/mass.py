@@ -12,10 +12,9 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, required_fields, valid_numbers
 
 
-from typing import Optional
 from .enums import ItemType
 from .data_classes import FrameMassData
 
@@ -56,7 +55,7 @@ def set_frame_mass(
 def get_frame_mass(
     model,
     frame_name: str
-) -> Optional[float]:
+) -> float:
     """
     Get the additional mass per unit length of a frame.
     
@@ -65,28 +64,24 @@ def get_frame_mass(
         frame_name: Frame object name
     
     Returns:
-        Mass per unit length [M/L], or `None` if the query fails.
+        Mass per unit length [M/L]; failures raise `COMError`.
     
     Example:
         mass = get_frame_mass(model, "1")
         if mass:
             print(f"Mass per unit length: {mass}")
     """
-    try:
-        result = model.FrameObj.GetMass(str(frame_name), 0.0)
-        val = com_data(result, 0)
-        if val is not None:
-            return val
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/mass.py")
-        pass
-    return None
+    mass, = required_fields(
+        "FrameObj.GetMass", str(frame_name), lambda: model.FrameObj.GetMass(str(frame_name), 0.0), 1,
+        validate=valid_numbers,
+    )
+    return mass
 
 
 def get_frame_mass_data(
     model,
     frame_name: str
-) -> Optional[FrameMassData]:
+) -> FrameMassData:
     """
     Get frame mass data as a structured object.
     
@@ -95,7 +90,7 @@ def get_frame_mass_data(
         frame_name: Frame object name
     
     Returns:
-        A `FrameMassData` instance, or `None` if unavailable.
+        A `FrameMassData` instance; failures raise `COMError`.
     
     Example:
         mass_data = get_frame_mass_data(model, "1")
@@ -103,9 +98,7 @@ def get_frame_mass_data(
             print(f"Mass: {mass_data.mass_per_length}")
     """
     mass = get_frame_mass(model, frame_name)
-    if mass is not None:
-        return FrameMassData(frame_name=str(frame_name), mass_per_length=mass)
-    return None
+    return FrameMassData(frame_name=str(frame_name), mass_per_length=mass)
 
 
 def delete_frame_mass(
@@ -150,4 +143,4 @@ def has_frame_mass(
             print("The frame has additional mass")
     """
     mass = get_frame_mass(model, frame_name)
-    return mass is not None and mass > 0
+    return mass > 0

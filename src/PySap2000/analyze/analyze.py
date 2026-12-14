@@ -17,11 +17,22 @@ SAP2000 API:
 - Analyze.MergeAnalysisResults
 """
 
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    integer,
+    required_fields,
+    required_values,
+    text,
+    valid_names,
+    vector,
+)
+from PySap2000.contracts import model_operation
 
-from typing import List, Optional
+from typing import List
 from PySap2000.exceptions import AnalysisError
 from PySap2000.logger import get_logger
 from .enums import CaseStatus, SolverType, SolverProcessType
@@ -33,20 +44,20 @@ from .data_classes import ActiveDOF, SolverOption, CaseStatusInfo, RunCaseFlag
 # Core analysis functions
 # =============================================================================
 
+@model_operation(read_only=False)
 def run_analysis(model, case_names=None, *, verify: bool = True) -> int:
     """Run selected cases and optionally verify they all finished.
 
-    ``None`` preserves existing run flags. An explicit sequence temporarily
-    selects only those cases and restores flags afterwards. The model must
-    already have a filename; this helper never chooses a save destination.
+    ``None`` preserves existing run flags. A string names one case. Explicit
+    selections and restored flags are always read back; ``verify`` only controls
+    the completion check. Save the model first; this helper never chooses a path.
     """
     filename = model.GetModelFilename(True)
-    if not filename:
+    if not isinstance(filename, str) or not filename.strip():
         raise AnalysisError("Save the model before running analysis")
-    snapshot = _case_rows(model.Analyze.GetRunCaseFlag(0, [], []), "GetRunCaseFlag")
-    original = dict(snapshot)
-    requested = list(original) if case_names is None else list(dict.fromkeys(case_names))
-    selected = [name for name, enabled in snapshot if enabled] if case_names is None else requested
+    original = {row.name: row.run for row in get_run_case_flag(model)}
+    selected = ([name for name, enabled in original.items() if enabled]
+                if case_names is None else normalize_names(case_names))
     if not selected:
         raise AnalysisError("No analysis cases selected")
     if any(name not in original for name in selected):
@@ -57,24 +68,43 @@ def run_analysis(model, case_names=None, *, verify: bool = True) -> int:
         if code != 0:
             raise AnalysisError("Analysis operation failed", details={"context": context, "return_code": code})
 
+    def check_flags(expected, phase):
+        # A zero setter return code is not proof that the flag changed.
+        actual = {row.name: row.run for row in get_run_case_flag(model, expected_cases=list(original))}
+        mismatches = [name for name in expected if actual[name] != expected[name]]
+        if mismatches:
+            raise AnalysisError(f"Analysis run flag {phase} mismatch", details={
+                "cases": mismatches, "retryable": False,
+            })
+
     def restore():
         failures = []
-        for name, enabled in snapshot:
+        for name, enabled in original.items():
             try:
                 invalidate_table_metadata(model)
-                checked(com_ret(model.Analyze.SetRunCaseFlag(name, bool(enabled), False), context="Analyze.SetRunCaseFlag"), f"restore {name}")
+                checked(model.Analyze.SetRunCaseFlag(name, bool(enabled), False), f"restore {name}")
             except Exception as exc:
                 failures.append(exc)
         if failures:
-            raise AnalysisError("Could not restore all analysis run flags") from failures[0]
+            raise AnalysisError("Could not restore all analysis run flags", details={
+                "state_restored": False, "retryable": False, "errors": [str(e) for e in failures],
+            }) from failures[0]
+        try:
+            check_flags(original, "restoration")
+        except Exception as exc:
+            if hasattr(exc, "details"):
+                exc.details.update(state_restored=False, retryable=False)
+            raise
 
     try:
         if case_names is not None:
             invalidate_table_metadata(model)
-            checked(com_ret(model.Analyze.SetRunCaseFlag("", False, True), context="Analyze.SetRunCaseFlag"), "SetRunCaseFlag(all)")
+            checked(model.Analyze.SetRunCaseFlag("", False, True), "SetRunCaseFlag(all)")
             for name in selected:
                 invalidate_table_metadata(model)
-                checked(com_ret(model.Analyze.SetRunCaseFlag(name, True, False), context="Analyze.SetRunCaseFlag"), f"SetRunCaseFlag({name})")
+                checked(model.Analyze.SetRunCaseFlag(name, True, False), f"SetRunCaseFlag({name})")
+            requested = set(selected)
+            check_flags({name: name in requested for name in original}, "selection")
         invalidate_table_metadata(model)
         code = com_ret(model.Analyze.RunAnalysis(), context="Analyze.RunAnalysis")
         if code != 0:
@@ -82,36 +112,23 @@ def run_analysis(model, case_names=None, *, verify: bool = True) -> int:
         else:
             return_code = 0
             if verify:
-                statuses = dict(_case_rows(model.Analyze.GetCaseStatus(0, [], []), "GetCaseStatus"))
+                statuses = {row.name: row.status for row in get_case_status(model, expected_cases=list(original))}
                 unfinished = [name for name in selected if statuses.get(name) != int(CaseStatus.FINISHED)]
                 if unfinished:
                     raise AnalysisError("Some analysis cases did not finish", details={"cases": unfinished})
-    except BaseException:
+    except BaseException as primary:
         if case_names is not None:
             try:
                 restore()
-            except Exception:
+            except Exception as cleanup:
+                if hasattr(primary, "details"):
+                    primary.details.update(state_restored=False, retryable=False, restoration_error=str(cleanup))
                 get_logger("analyze").error("Could not restore analysis run flags", exc_info=True)
         raise
     else:
         if case_names is not None:
             restore()
         return return_code
-
-
-def _case_rows(result, context):
-    from numbers import Integral
-    code = com_ret(result, context=context)
-    if code != 0:
-        raise AnalysisError("Cannot read analysis case state", details={"return_code": code, "context": context})
-    if not isinstance(result, (list, tuple)) or len(result) != 4:
-        raise AnalysisError("Malformed analysis case state", details={"context": context})
-    count, names, values, _ = result
-    if isinstance(count, bool) or not isinstance(count, Integral) or count < 0:
-        raise AnalysisError("Invalid analysis case count", details={"context": context})
-    if not isinstance(names, (list, tuple)) or not isinstance(values, (list, tuple)) or len(names) != count or len(values) != count:
-        raise AnalysisError("Analysis case arrays have inconsistent lengths", details={"context": context})
-    return list(zip(names, values))
 
 
 def create_analysis_model(model) -> int:
@@ -164,7 +181,7 @@ def delete_all_results(model) -> int:
 # Active degrees of freedom
 # =============================================================================
 
-def get_active_dof(model) -> Optional[ActiveDOF]:
+def get_active_dof(model) -> ActiveDOF:
     """
     Get active model degrees of freedom
     
@@ -172,19 +189,16 @@ def get_active_dof(model) -> Optional[ActiveDOF]:
         model: SAP2000 SapModel object
         
     Returns:
-        `ActiveDOF` instance, or `None` on failure
+        `ActiveDOF` instance
         
     Example:
         dof = get_active_dof(model)
         if dof:
             print(f"UX: {dof.ux}, UY: {dof.uy}, UZ: {dof.uz}")
     """
-    result = model.Analyze.GetActiveDOF([False] * 6)
-    values = com_data(result, 0)
-    ret = com_data(result, 1, default=-1)
-    if ret == 0 and values and len(values) >= 6:
-        return ActiveDOF.from_list(list(values))
-    return None
+    flags, = required_values("Analyze.GetActiveDOF", "model", lambda: model.Analyze.GetActiveDOF([False] * 6),
+                             vector(6, boolean))
+    return ActiveDOF.from_list(list(flags))
 
 
 def set_active_dof(model, dof: ActiveDOF) -> int:
@@ -215,12 +229,26 @@ def set_active_dof(model, dof: ActiveDOF) -> int:
 # Case status and run flags
 # =============================================================================
 
-def get_case_status(model) -> List[CaseStatusInfo]:
+def _read_case_map(model, method, expected_cases, valid_value):
+    expected = None if expected_cases is None else set(normalize_names(expected_cases))
+
+    def valid(n, names, values):
+        return (valid_names(n, names) and isinstance(values, (tuple, list)) and len(values) == n
+                and all(map(valid_value, values)) and (expected is None or set(names) == expected))
+
+    _, names, values = required_fields("Analyze." + method, "cases",
+                                       lambda: getattr(model.Analyze, method)(0, [], []), 3, validate=valid)
+    return zip(names, values)
+
+
+@model_operation(read_only=True)
+def get_case_status(model, *, expected_cases=None) -> List[CaseStatusInfo]:
     """
     Get analysis status for all cases
     
     Args:
         model: SAP2000 SapModel object
+        expected_cases: Optional complete inventory; a mismatch raises COMError.
         
     Returns:
         List of `CaseStatusInfo`
@@ -230,26 +258,20 @@ def get_case_status(model) -> List[CaseStatusInfo]:
         for s in statuses:
             print(f"{s.name}: {s.status.name}, Finished: {s.is_finished}")
     """
-    result = model.Analyze.GetCaseStatus(0, [], [])
-    num = com_data(result, 0, default=0)
-    names = com_data(result, 1)
-    statuses = com_data(result, 2)
-    ret = com_data(result, 3, default=-1)
-    
-    if ret == 0 and names and statuses:
-        return [
-            CaseStatusInfo(name=names[i], status=CaseStatus(statuses[i]))
-            for i in range(num)
-        ]
-    return []
+    statuses = set(CaseStatus)
+    rows = _read_case_map(model, "GetCaseStatus", expected_cases,
+                          lambda value: type(value) is int and value in statuses)
+    return [CaseStatusInfo(name=name, status=CaseStatus(status)) for name, status in rows]
 
 
-def get_run_case_flag(model) -> List[RunCaseFlag]:
+@model_operation(read_only=True)
+def get_run_case_flag(model, *, expected_cases=None) -> List[RunCaseFlag]:
     """
     Get run flags for all cases
     
     Args:
         model: SAP2000 SapModel object
+        expected_cases: Optional complete inventory; a mismatch raises COMError.
         
     Returns:
         List of `RunCaseFlag`
@@ -259,18 +281,8 @@ def get_run_case_flag(model) -> List[RunCaseFlag]:
         for f in flags:
             print(f"{f.name}: {'Run' if f.run else 'Do not run'}")
     """
-    result = model.Analyze.GetRunCaseFlag(0, [], [])
-    num = com_data(result, 0, default=0)
-    names = com_data(result, 1)
-    runs = com_data(result, 2)
-    ret = com_data(result, 3, default=-1)
-    
-    if ret == 0 and names and runs:
-        return [
-            RunCaseFlag(name=names[i], run=bool(runs[i]))
-            for i in range(num)
-        ]
-    return []
+    rows = _read_case_map(model, "GetRunCaseFlag", expected_cases, lambda value: type(value) is bool)
+    return [RunCaseFlag(name=name, run=flag) for name, flag in rows]
 
 
 def set_run_case_flag(model, case_name: str, run: bool) -> int:
@@ -318,7 +330,7 @@ def set_run_case_flag_all(model, run: bool) -> int:
 # Solver options
 # =============================================================================
 
-def get_solver_option(model) -> Optional[SolverOption]:
+def get_solver_option(model) -> SolverOption:
     """
     Get solver options
     
@@ -326,28 +338,14 @@ def get_solver_option(model) -> Optional[SolverOption]:
         model: SAP2000 SapModel object
         
     Returns:
-        `SolverOption` instance, or `None` on failure
+        `SolverOption` instance
     """
-    result = model.Analyze.GetSolverOption_3(0, 0, 0, 0, 0, "")
-    solver_type = com_data(result, 0)
-    if solver_type is not None:
-        process_type = com_data(result, 1, default=0)
-        num_parallel = com_data(result, 2, default=0)
-        response_size = com_data(result, 3, default=0)
-        num_threads = com_data(result, 4, default=0)
-        stiff_case = com_data(result, 5, default="")
-        ret = com_ret(result)
-        
-        if ret == 0:
-            return SolverOption(
-                solver_type=SolverType(solver_type),
-                process_type=SolverProcessType(process_type),
-                num_parallel_runs=num_parallel,
-                response_file_size_max_mb=response_size,
-                num_analysis_threads=num_threads,
-                stiff_case=stiff_case if stiff_case else ""
-            )
-    return None
+    solver, process, *settings = required_values(
+        "Analyze.GetSolverOption_3", "model", lambda: model.Analyze.GetSolverOption_3(0, 0, 0, 0, 0, ""),
+        lambda x: integer(x) and x in set(SolverType), lambda x: integer(x) and x in set(SolverProcessType),
+        integer, integer, integer, text,
+    )
+    return SolverOption(SolverType(solver), SolverProcessType(process), *settings)
 
 
 def set_solver_option(model, option: SolverOption) -> int:

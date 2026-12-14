@@ -12,10 +12,20 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import (
+    boolean,
+    checked_result,
+    com_ret,
+    integer,
+    optional_text,
+    required_values,
+    text,
+    valid_numbers,
+    vector,
+)
 
 
-from typing import Tuple, Optional, List
+from typing import List
 from .enums import ItemType
 from .data_classes import FrameLocalAxesData, FrameLocalAxesAdvancedData
 
@@ -55,7 +65,7 @@ def set_frame_local_axes(
 def get_frame_local_axes(
     model,
     frame_name: str
-) -> Optional[FrameLocalAxesData]:
+) -> FrameLocalAxesData:
     """
     Return the frame local-axis rotation angle.
     
@@ -64,26 +74,17 @@ def get_frame_local_axes(
         frame_name: Frame name
     
     Returns:
-        `FrameLocalAxesData`, or `None` on failure
+        `FrameLocalAxesData`
     
     Example:
         axes = get_frame_local_axes(model, "1")
         if axes:
             print(f"Local axis angle: {axes.angle}°")
     """
-    try:
-        result = model.FrameObj.GetLocalAxes(str(frame_name))
-        angle = com_data(result, 0)
-        if angle is not None:
-            return FrameLocalAxesData(
-                frame_name=str(frame_name),
-                angle=angle,
-                advanced=com_data(result, 1, False)
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/local_axes.py")
-        pass
-    return None
+    name = str(frame_name)
+    angle, advanced = required_values("FrameObj.GetLocalAxes", name,
+                                      lambda: model.FrameObj.GetLocalAxes(name), valid_numbers, boolean)
+    return FrameLocalAxesData(frame_name=name, angle=angle, advanced=advanced)
 
 
 def set_frame_local_axes_advanced(
@@ -137,7 +138,7 @@ def set_frame_local_axes_advanced(
 def get_frame_local_axes_advanced(
     model,
     frame_name: str
-) -> Optional[FrameLocalAxesAdvancedData]:
+) -> FrameLocalAxesAdvancedData:
     """
     Return advanced local-axis settings for a frame.
     
@@ -146,46 +147,27 @@ def get_frame_local_axes_advanced(
         frame_name: Frame name
     
     Returns:
-        `FrameLocalAxesAdvancedData`, or `None` on failure
+        `FrameLocalAxesAdvancedData`
     
     Example:
         data = get_frame_local_axes_advanced(model, "3")
         if data and data.active:
             print(f"Plane: {data.plane2}, Option: {data.pl_vect_opt}")
     """
-    try:
-        result = model.FrameObj.GetLocalAxesAdvanced(
-            str(frame_name), False, 0, 0, "", [], [], []
-        )
-        ret = com_ret(result)
-        if ret == 0:
-            active = com_data(result, 0, False)
-            plane2 = com_data(result, 1, 12)
-            pl_vect_opt = com_data(result, 2, 1)
-            pl_csys = com_data(result, 3, "Global")
-            pl_dir = com_data(result, 4, [1, 2])
-            pl_pt = com_data(result, 5, ["", ""])
-            pl_vect = com_data(result, 6, [0.0, 0.0, 0.0])
-            return FrameLocalAxesAdvancedData(
-                active=active,
-                plane2=plane2,
-                pl_vect_opt=pl_vect_opt if pl_vect_opt else 1,
-                pl_csys=pl_csys or "Global",
-                pl_dir=tuple(pl_dir) if pl_dir else (1, 2),
-                pl_pt=tuple(pl_pt) if pl_pt else ("", ""),
-                pl_vect=tuple(pl_vect) if pl_vect else (0.0, 0.0, 0.0)
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/local_axes.py")
-        pass
-    return None
+    name = str(frame_name)
+    active, plane, option, csys, directions, points, values = required_values(
+        "FrameObj.GetLocalAxesAdvanced", name, lambda: model.FrameObj.GetLocalAxesAdvanced(name, False, 0, 0, '', [], [], []),
+        boolean, integer, integer, text, vector(2, integer), vector(2, optional_text), vector(3),
+    )
+    return FrameLocalAxesAdvancedData(active, plane, option, csys,
+                                     tuple(directions), tuple(points), tuple(values))
 
 
 def get_frame_transformation_matrix(
     model,
     frame_name: str,
     is_global: bool = True
-) -> Optional[List[float]]:
+) -> List[float]:
     """
     Return the frame transformation matrix.
 
@@ -198,7 +180,7 @@ def get_frame_transformation_matrix(
         is_global: `True` for global coordinates, `False` for the current system
     
     Returns:
-        List of 9 floats (row-major 3x3 matrix), or `None` on failure
+        List of 9 floats (row-major 3x3 matrix)
     
     Example:
         matrix = get_frame_transformation_matrix(model, "1")
@@ -208,14 +190,7 @@ def get_frame_transformation_matrix(
             # matrix[6:9] = direction of local axis 3 in global coordinates
             print(f"Local axis 1 direction: {matrix[0:3]}")
     """
-    try:
-        result = model.FrameObj.GetTransformationMatrix(
-            str(frame_name), [0.0] * 12, is_global
-        )
-        values = com_data(result, 0)
-        if values and len(values) >= 9:
-            return list(values[:9])
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/local_axes.py")
-        pass
-    return None
+    name = str(frame_name)
+    values, = required_values("FrameObj.GetTransformationMatrix", name,
+                              lambda: model.FrameObj.GetTransformationMatrix(name, [0.0] * 9, is_global), vector(9))
+    return list(values)

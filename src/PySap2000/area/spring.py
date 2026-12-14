@@ -7,10 +7,10 @@ Wraps SAP2000 `AreaObj` spring APIs.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret
 
 
-from typing import Optional, List, Tuple
+from typing import List, Tuple
 
 from .enums import (
     AreaSpringType, AreaSimpleSpringType, AreaSpringLocalOneType, ItemType
@@ -109,7 +109,7 @@ def set_area_spring_data(
 def get_area_spring(
     model,
     area_name: str
-) -> Optional[List[AreaSpringData]]:
+) -> List[AreaSpringData]:
     """
     Get springs assigned to an area object.
     
@@ -118,7 +118,7 @@ def get_area_spring(
         area_name: Area object name
         
     Returns:
-        List of `AreaSpringData`, or `None` if the query fails.
+        List of `AreaSpringData`.
         
     Example:
         springs = get_area_spring(model, "1")
@@ -126,22 +126,17 @@ def get_area_spring(
             for spring in springs:
                 print(f"Stiffness: {spring.stiffness}, face: {spring.face}")
     """
-    try:
-        from PySap2000.structure_core._state import area_spring_state
-        return [
-            AreaSpringData(
-                spring_type=AreaSpringType(item.spring_type), stiffness=item.stiffness,
-                simple_spring_type=AreaSimpleSpringType(item.simple_spring_type), link_prop=item.link_prop,
-                face=item.face, local_one_type=AreaSpringLocalOneType(item.local_one_type),
-                direction=item.direction, outward=item.outward, vector=item.vector,
-                angle=item.angle,
-            )
-            for item in area_spring_state(model.AreaObj, str(area_name))["springs"]
-        ]
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/spring.py")
-        pass
-    return None
+    from PySap2000.structure_core._state import area_spring_state
+    return [
+        AreaSpringData(
+            spring_type=AreaSpringType(item.spring_type), stiffness=item.stiffness,
+            simple_spring_type=AreaSimpleSpringType(item.simple_spring_type), link_prop=item.link_prop,
+            face=item.face, local_one_type=AreaSpringLocalOneType(item.local_one_type),
+            direction=item.direction, outward=item.outward, vector=item.vector,
+            angle=item.angle,
+        )
+        for item in area_spring_state(model.AreaObj, str(area_name))["springs"]
+    ]
 
 
 def delete_area_spring(

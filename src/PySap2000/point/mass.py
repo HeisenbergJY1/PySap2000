@@ -12,10 +12,10 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_fields, valid_numbers
 
 
-from typing import Tuple, Optional
+from typing import Tuple
 from .enums import ItemType
 from .data_classes import PointMassData
 
@@ -65,7 +65,7 @@ def set_point_mass(
 def get_point_mass(
     model,
     point_name: str
-) -> Optional[PointMassData]:
+) -> PointMassData:
     """
     Return point mass data.
     
@@ -74,31 +74,18 @@ def get_point_mass(
         point_name: Point name
     
     Returns:
-        `PointMassData`, or `None` on failure
+        `PointMassData`; failures raise `COMError`
     
     Example:
         mass = get_point_mass(model, "1")
         if mass:
             print(f"Mass: {mass.m1}, {mass.m2}, {mass.m3}")
     """
-    try:
-        result = model.PointObj.GetMass(str(point_name))
-        m_values = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and m_values and len(m_values) >= 6:
-            return PointMassData(
-                point_name=str(point_name),
-                m1=m_values[0],
-                m2=m_values[1],
-                m3=m_values[2],
-                mr1=m_values[3],
-                mr2=m_values[4],
-                mr3=m_values[5]
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/mass.py")
-        pass
-    return None
+    mass, = required_fields(
+        "PointObj.GetMass", str(point_name), lambda: model.PointObj.GetMass(str(point_name)), 1,
+        validate=lambda v: isinstance(v, (list, tuple)) and len(v) == 6 and valid_numbers(*v),
+    )
+    return PointMassData(str(point_name), *mass)
 
 
 def delete_point_mass(

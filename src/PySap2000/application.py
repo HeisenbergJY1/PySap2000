@@ -21,10 +21,9 @@ Usage:
 """
 
 from typing import Union
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import com_ret, required_fields, required_values, valid_name, valid_numbers
 
 import gc
-import math
 from threading import get_ident
 from contextlib import contextmanager
 import importlib
@@ -63,7 +62,9 @@ class Application(ObjectOperations):
         self,
         attach_to_instance: Union[bool, None] = None,
         program_path: Union[str, None] = None,
-        model_file: str = ""
+        model_file: str = "",
+        *,
+        process_id: Union[int, None] = None
     ):
         """
         Initialize the SAP2000 connection.
@@ -74,6 +75,8 @@ class Application(ObjectOperations):
             program_path: SAP2000 executable path when starting a new instance
             model_file: Model filename used to validate that the expected model
                 is open
+            process_id: Positive SAP2000 process ID when attaching to a specific
+                running instance; omitted to retain active-instance behavior
 
         Example:
             # Option 1: attach to any already-open model
@@ -90,6 +93,13 @@ class Application(ObjectOperations):
             attach_to_instance = config.connection.attach_to_instance
         if program_path is None:
             program_path = config.connection.program_path
+        if process_id is not None and (type(process_id) is not int or process_id <= 0):
+            raise ValueError("process_id must be a positive integer")
+        if process_id is not None and not attach_to_instance:
+            raise ValueError("process_id requires attach_to_instance=True")
+        self.process_id = process_id
+        # Connection-local invalidation for model replacements requested through this SDK.
+        self._model_generation = 0
         self._sap_object = None
         self._model = None
         self._in_modification = False
@@ -134,20 +144,18 @@ class Application(ObjectOperations):
     def _check_version(self):
         """Require a valid response and the minimum supported SAP2000 version."""
         try:
-            version_info = self._model.GetVersion()
-            code = com_ret(version_info, context="SapModel.GetVersion")
-            if code != 0:
-                raise SAPConnectionError("Cannot verify SAP2000 version", details={"return_code": code})
-            version_number = float(com_data(version_info, 1))
-            if not math.isfinite(version_number) or version_number < MIN_SAP2000_VERSION:
-                raise SAPConnectionError(
-                    f"SAP2000 v{version_number} is not supported. "
-                    f"Minimum required version: v{MIN_SAP2000_VERSION}"
-                )
+            _, version_number = self.get_version()
         except SAPConnectionError:
             raise
         except Exception as exc:
-            raise SAPConnectionError("Unable to verify SAP2000 version", details={"error": str(exc)}) from exc
+            raise SAPConnectionError("Unable to verify SAP2000 version", details={
+                **getattr(exc, "details", {}), "error": str(exc),
+            }) from exc
+        if version_number < MIN_SAP2000_VERSION:
+            raise SAPConnectionError(
+                f"SAP2000 v{version_number} is not supported. "
+                f"Minimum required version: v{MIN_SAP2000_VERSION}"
+            )
 
     def _verify_model_file(self, expected_file: str):
         """
@@ -160,17 +168,20 @@ class Application(ObjectOperations):
             SAPConnectionError: Raised when the currently open model does not match
         """
         import os
-        current_file = self.get_model_filename(include_path=False)
-        expected_name = os.path.basename(expected_file)
+        expected = os.fspath(expected_file)
+        full = bool(os.path.dirname(expected))
+        current_file = self.get_model_filename(include_path=full)
 
-        if current_file != expected_name:
+        def canonical(path):
+            return os.path.normcase(os.path.abspath(path) if full else path)
+
+        if (not isinstance(current_file, str) or not current_file.strip()
+                or (full and not os.path.isabs(current_file))
+                or canonical(current_file) != canonical(expected)):
             raise SAPConnectionError(
                 "Model file does not match.",
-                details={
-                    'expected': expected_name,
-                    'actual': current_file,
-                    'suggestion': f'Open {expected_name} in SAP2000.',
-                }
+                details={"expected": expected, "actual": current_file,
+                         "suggestion": f"Open {expected} in SAP2000."},
             )
 
     def is_alive(self) -> bool:
@@ -181,8 +192,8 @@ class Application(ObjectOperations):
             `True` if the connection is valid, `False` otherwise
         """
         try:
-            self._ensure_connected()
-            return com_ret(self._model.GetVersion(), context="SapModel.GetVersion") == 0
+            self.get_version()
+            return True
         except Exception:
             return False
 
@@ -218,6 +229,17 @@ class Application(ObjectOperations):
                     )
                 except (ImportError, AttributeError, OSError):
                     sap2000_type_library = None
+
+            if getattr(self, "process_id", None) is not None:
+                helper = comtypes.client.CreateObject("SAP2000v1.Helper")
+                c_helper = getattr(sap2000_type_library, "cHelper", None)
+                if c_helper is not None:
+                    helper = helper.QueryInterface(c_helper)
+                self._sap_object = helper.GetObjectProcess(
+                    "CSI.SAP2000.API.SapObject", self.process_id
+                )
+                self._model = self._sap_object.SapModel
+                return
 
             c_oapi = getattr(sap2000_type_library, "cOAPI", None)
             if c_oapi is None:
@@ -273,7 +295,7 @@ class Application(ObjectOperations):
     
     def _print_connection_info(self):
         """Log connection details through the caller's logging configuration."""
-        version = com_data(self._model.GetVersion(), 0, default="")
+        version, _ = self.get_version()
         filename = self._model.GetModelFilename(False) or "Untitled"
         _logger.info("Connected to SAP2000 v%s | %s", version, filename)
 
@@ -396,7 +418,10 @@ class Application(ObjectOperations):
             raise ValueError("units must be a UnitSystem value")
         invalidate_table_metadata(self._model)
         invalidate_creation_names(self._model)
-        return com_ret(self._model.InitializeNewModel(int(UnitSystem(units))))
+        result = com_ret(self._model.InitializeNewModel(int(UnitSystem(units))), context="InitializeNewModel")
+        if result == 0:
+            self._model_generation = getattr(self, "_model_generation", 0) + 1
+        return result
     
     def open_model(self, path: str) -> int:
         """
@@ -416,7 +441,10 @@ class Application(ObjectOperations):
         DatabaseTables.clear_table_cache(self._model)
         invalidate_table_metadata(self._model)
         invalidate_creation_names(self._model)
-        return com_ret(self._model.File.OpenFile(path))
+        result = com_ret(self._model.File.OpenFile(path), context="File.OpenFile")
+        if result == 0:
+            self._model_generation = getattr(self, "_model_generation", 0) + 1
+        return result
     
     def save_model(self, path: str = "") -> int:
         """
@@ -546,9 +574,9 @@ class Application(ObjectOperations):
         Raises:
             SAPConnectionError: The COM connection is no longer valid
         """
-        from PySap2000.global_parameters.units import UnitSystem
+        from PySap2000.global_parameters.units import Units
         self._ensure_connected()
-        return UnitSystem(self._model.GetPresentUnits())
+        return Units.get_present_units(self._model)
     
     def get_units_name(self) -> str:
         """
@@ -679,8 +707,10 @@ class Application(ObjectOperations):
             SAPConnectionError: The COM connection is no longer valid
         """
         self._ensure_connected()
-        result = self._model.GetMergeTol()
-        return float(com_data(result, 0, default=result))
+        return float(required_fields(
+            "GetMergeTol", "SapModel", lambda: self._model.GetMergeTol(), 1,
+            validate=valid_numbers,
+        )[0])
 
     
     def set_merge_tol(self, merge_tol: float) -> int:
@@ -749,15 +779,9 @@ class Application(ObjectOperations):
         Raises:
             SAPConnectionError: The COM connection is no longer valid
         """
+        from PySap2000.global_parameters.project_info import read_project_items
         self._ensure_connected()
-        result = self._model.GetProjectInfo()
-        if isinstance(result, tuple) and len(result) >= 3:
-            num_items = result[0]
-            items = result[1]
-            data = result[2]
-            if num_items > 0 and items and data:
-                return dict(zip(items, data))
-        return {}
+        return read_project_items(self._model)
     
     def set_project_info(self, item: str, data: str) -> int:
         """
@@ -789,11 +813,9 @@ class Application(ObjectOperations):
         Raises:
             SAPConnectionError: The COM connection is no longer valid
         """
+        from PySap2000.global_parameters.project_info import ProjectInfo
         self._ensure_connected()
-        result = self._model.GetUserComment()
-        if isinstance(result, tuple):
-            return result[0]
-        return ""
+        return ProjectInfo.get_user_comment(self._model)
     
     def set_user_comment(
         self, 
@@ -832,7 +854,4 @@ class Application(ObjectOperations):
             SAPConnectionError: The COM connection is no longer valid
         """
         self._ensure_connected()
-        result = self._model.GetVersion()
-        version = com_data(result, 0, default="")
-        version_number = com_data(result, 1, default=0.0)
-        return (version, version_number)
+        return required_values("SapModel.GetVersion", "application", self._model.GetVersion, valid_name, valid_numbers)

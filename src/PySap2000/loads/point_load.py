@@ -13,10 +13,11 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, required_rows, valid_name, valid_numbers
+from ._validation import integer
 
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Tuple
 from enum import IntEnum
 
@@ -126,41 +127,37 @@ def get_point_load_force(
         for load in loads:
             print(f"{load.load_pattern}: F3={load.f3}")
     """
-    loads = []
-    try:
-        result = model.PointObj.GetLoadForce(
+    return required_rows(
+        "PointObj.GetLoadForce",
+        str(point_name),
+        lambda: model.PointObj.GetLoadForce(
             str(point_name), 0, [], [], [], [], [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            point_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            lc_steps = com_data(result, 3)
-            csys_list = com_data(result, 4)
-            f1_list = com_data(result, 5)
-            f2_list = com_data(result, 6)
-            f3_list = com_data(result, 7)
-            m1_list = com_data(result, 8)
-            m2_list = com_data(result, 9)
-            m3_list = com_data(result, 10)
-            
-            for i in range(num_items):
-                loads.append(PointLoadForceData(
-                    point_name=point_names[i] if point_names else str(point_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    f1=f1_list[i] if f1_list else 0.0,
-                    f2=f2_list[i] if f2_list else 0.0,
-                    f3=f3_list[i] if f3_list else 0.0,
-                    m1=m1_list[i] if m1_list else 0.0,
-                    m2=m2_list[i] if m2_list else 0.0,
-                    m3=m3_list[i] if m3_list else 0.0,
-                    csys=csys_list[i] if csys_list else "Global",
-                    lc_step=lc_steps[i] if lc_steps else 0
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/point_load.py")
-        pass
-    return loads
+        ),
+        (
+            valid_name,
+            valid_name,
+            integer,
+            valid_name,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+        ),
+        lambda name, pattern, step, csys, f1, f2, f3, m1, m2, m3: PointLoadForceData(
+            point_name=name,
+            load_pattern=pattern,
+            lc_step=step,
+            csys=csys,
+            f1=f1,
+            f2=f2,
+            f3=f3,
+            m1=m1,
+            m2=m2,
+            m3=m3,
+        ),
+    )
 
 
 def delete_point_load_force(
@@ -242,41 +239,37 @@ def get_point_load_displ(
     Returns:
         List of `PointLoadDisplData` objects
     """
-    loads = []
-    try:
-        result = model.PointObj.GetLoadDispl(
+    return required_rows(
+        "PointObj.GetLoadDispl",
+        str(point_name),
+        lambda: model.PointObj.GetLoadDispl(
             str(point_name), 0, [], [], [], [], [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            point_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            lc_steps = com_data(result, 3)
-            csys_list = com_data(result, 4)
-            u1_list = com_data(result, 5)
-            u2_list = com_data(result, 6)
-            u3_list = com_data(result, 7)
-            r1_list = com_data(result, 8)
-            r2_list = com_data(result, 9)
-            r3_list = com_data(result, 10)
-            
-            for i in range(num_items):
-                loads.append(PointLoadDisplData(
-                    point_name=point_names[i] if point_names else str(point_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    u1=u1_list[i] if u1_list else 0.0,
-                    u2=u2_list[i] if u2_list else 0.0,
-                    u3=u3_list[i] if u3_list else 0.0,
-                    r1=r1_list[i] if r1_list else 0.0,
-                    r2=r2_list[i] if r2_list else 0.0,
-                    r3=r3_list[i] if r3_list else 0.0,
-                    csys=csys_list[i] if csys_list else "Global",
-                    lc_step=lc_steps[i] if lc_steps else 0
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/point_load.py")
-        pass
-    return loads
+        ),
+        (
+            valid_name,
+            valid_name,
+            integer,
+            valid_name,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+            valid_numbers,
+        ),
+        lambda name, pattern, step, csys, u1, u2, u3, r1, r2, r3: PointLoadDisplData(
+            point_name=name,
+            load_pattern=pattern,
+            lc_step=step,
+            csys=csys,
+            u1=u1,
+            u2=u2,
+            u3=u3,
+            r1=r1,
+            r2=r2,
+            r3=r3,
+        ),
+    )
 
 
 def delete_point_load_displ(

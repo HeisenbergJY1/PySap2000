@@ -7,10 +7,9 @@ Wraps SAP2000 `AreaObj` mass APIs.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, required_fields, valid_numbers
 
 
-from typing import Optional
 
 from .enums import ItemType
 from .data_classes import AreaMassData
@@ -47,7 +46,7 @@ def set_area_mass(
 def get_area_mass(
     model,
     area_name: str
-) -> Optional[float]:
+) -> float:
     """
     Get the additional mass assigned to an area object.
     
@@ -56,29 +55,24 @@ def get_area_mass(
         area_name: Area object name
         
     Returns:
-        Mass per unit area, or `None` if the query fails.
+        Mass per unit area; failures raise `COMError`.
         
     Example:
         mass = get_area_mass(model, "1")
         if mass is not None:
             print(f"Additional mass: {mass} kg/m^2")
     """
-    try:
-        result = model.AreaObj.GetMass(str(area_name), 0.0)
-        mass = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0:
-            return mass
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/mass.py")
-        pass
-    return None
+    mass, = required_fields(
+        "AreaObj.GetMass", str(area_name), lambda: model.AreaObj.GetMass(str(area_name), 0.0), 1,
+        validate=valid_numbers,
+    )
+    return mass
 
 
 def get_area_mass_data(
     model,
     area_name: str
-) -> Optional[AreaMassData]:
+) -> AreaMassData:
     """
     Get area mass as a structured data object.
     
@@ -87,12 +81,10 @@ def get_area_mass_data(
         area_name: Area object name
         
     Returns:
-        `AreaMassData`, or `None` if the query fails.
+        `AreaMassData`; failures raise `COMError`.
     """
     mass = get_area_mass(model, area_name)
-    if mass is not None:
-        return AreaMassData(area_name=area_name, mass_per_area=mass)
-    return None
+    return AreaMassData(area_name=area_name, mass_per_area=mass)
 
 
 def delete_area_mass(
@@ -130,4 +122,4 @@ def has_area_mass(
         `True` if additional mass is assigned, otherwise `False`.
     """
     mass = get_area_mass(model, area_name)
-    return mass is not None and mass > 0.0
+    return mass > 0.0

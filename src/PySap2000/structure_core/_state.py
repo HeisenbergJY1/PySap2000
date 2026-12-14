@@ -1,4 +1,5 @@
 """Required state readbacks used after successful object writes."""
+from PySap2000.com_helper import required_rows, valid_numbers, integer, boolean, optional_text
 from PySap2000.com_helper import readback_data
 
 
@@ -68,20 +69,16 @@ def area_mesh_state(api, name):
 def area_spring_state(api, name):
     from PySap2000.structure_core.area import (AreaSpring, AreaSpringType,
         AreaSimpleSpringType, AreaSpringLocalOneType)
-    data = readback_data(api.GetSpring(name), 14, context="GetSpring")
-    count = data[0]
-    if not isinstance(count, int) or count < 0:
-        raise ValueError("GetSpring returned an invalid count")
-    for column in data[1:]:
-        if not isinstance(column, (list, tuple)) or len(column) != count:
-            raise ValueError("GetSpring returned inconsistent columns")
-    springs = []
-    for i in range(count):
-        springs.append(AreaSpring(AreaSpringType(data[1][i]), data[2][i],
-            AreaSimpleSpringType(data[3][i]), data[4][i], data[5][i],
-            AreaSpringLocalOneType(data[6][i]), data[7][i], data[8][i],
-            (data[9][i], data[10][i], data[11][i]), data[13][i]))
-    return {"springs": springs}
+
+    def spring(kind, stiffness, simple, prop, face, local, direction, outward, x, y, z, csys, angle):
+        return AreaSpring(AreaSpringType(kind), stiffness, AreaSimpleSpringType(simple), prop, face,
+                          AreaSpringLocalOneType(local), direction, outward, (x, y, z), angle)
+
+    return {"springs": required_rows(
+        "AreaObj.GetSpring", name, lambda: api.GetSpring(name),
+        (integer, valid_numbers, integer, optional_text, integer, integer, integer, boolean,
+         valid_numbers, valid_numbers, valid_numbers, optional_text, valid_numbers), spring,
+    )}
 
 
 def area_thickness_state(api, name):

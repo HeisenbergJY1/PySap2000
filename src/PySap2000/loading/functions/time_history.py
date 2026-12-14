@@ -17,7 +17,17 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
 
-from PySap2000.com_helper import checked_result, com_data, com_ret
+from PySap2000.com_helper import (
+    boolean,
+    checked_result,
+    com_ret,
+    integer,
+    required_fields,
+    required_values,
+    text,
+    valid_columns,
+    valid_numbers,
+)
 
 from typing import List, Tuple
 from dataclasses import dataclass
@@ -77,6 +87,11 @@ class FromFileParams:
     file_name: str = ""         # File name
     header_lines: int = 0       # Number of header lines
     prefix_chars: int = 0       # Number of prefix characters
+    points_per_line: int = 1
+    value_type: int = 2
+    free_format: bool = True
+    number_fixed: int = 10
+    dt: float = 0.02
 
 
 # =============================================================================
@@ -94,16 +109,9 @@ def get_func_th_cosine(model, name: str) -> CosineParams:
     Returns:
         `CosineParams` instance.
     """
-    result = model.Func.FuncTH.GetCosine(name, 0.0, 0, 0, 0.0)
-    period = com_data(result, 0)
-    if period is not None:
-        return CosineParams(
-            period=period,
-            steps=com_data(result, 1, 0),
-            cycles=com_data(result, 2, 0),
-            amplitude=com_data(result, 3, 0.0),
-        )
-    return CosineParams()
+    v = required_values("Func.FuncTH.GetCosine", name,
+        lambda: model.Func.FuncTH.GetCosine(name, 0.0, 0, 0, 0.0), valid_numbers, integer, integer, valid_numbers)
+    return CosineParams(*v)
 
 
 def set_func_th_cosine(
@@ -148,15 +156,10 @@ def get_func_th_from_file(model, name: str) -> FromFileParams:
     Returns:
         `FromFileParams` instance.
     """
-    result = model.Func.FuncTH.GetFromFile_1(name, "", 0, 0)
-    file_name = com_data(result, 0)
-    if file_name is not None:
-        return FromFileParams(
-            file_name=file_name if file_name else "",
-            header_lines=com_data(result, 1, 0),
-            prefix_chars=com_data(result, 2, 0),
-        )
-    return FromFileParams()
+    v = required_values("Func.FuncTH.GetFromFile_1", name,
+        lambda: model.Func.FuncTH.GetFromFile_1(name, "", 0, 0, 0, 0, False, 0, 0.0),
+        text, integer, integer, integer, integer, boolean, integer, valid_numbers)
+    return FromFileParams(*v)
 
 
 def set_func_th_from_file(
@@ -201,15 +204,9 @@ def get_func_th_ramp(model, name: str) -> RampParams:
     Returns:
         `RampParams` instance.
     """
-    result = model.Func.FuncTH.GetRamp(name, 0.0, 0.0, 0.0)
-    time = com_data(result, 0)
-    if time is not None:
-        return RampParams(
-            time=time,
-            amplitude=com_data(result, 1, 0.0),
-            max_time=com_data(result, 2, 0.0),
-        )
-    return RampParams()
+    v = required_values("Func.FuncTH.GetRamp", name,
+        lambda: model.Func.FuncTH.GetRamp(name, 0.0, 0.0, 0.0), valid_numbers, valid_numbers, valid_numbers)
+    return RampParams(*v)
 
 
 def set_func_th_ramp(
@@ -252,16 +249,9 @@ def get_func_th_sawtooth(model, name: str) -> SawtoothParams:
     Returns:
         `SawtoothParams` instance.
     """
-    result = model.Func.FuncTH.GetSawtooth(name, 0.0, 0.0, 0, 0.0)
-    period = com_data(result, 0)
-    if period is not None:
-        return SawtoothParams(
-            period=period,
-            time=com_data(result, 1, 0.0),
-            cycles=com_data(result, 2, 0),
-            amplitude=com_data(result, 3, 0.0),
-        )
-    return SawtoothParams()
+    v = required_values("Func.FuncTH.GetSawtooth", name,
+        lambda: model.Func.FuncTH.GetSawtooth(name, 0.0, 0.0, 0, 0.0), valid_numbers, valid_numbers, integer, valid_numbers)
+    return SawtoothParams(*v)
 
 
 def set_func_th_sawtooth(
@@ -306,16 +296,9 @@ def get_func_th_sine(model, name: str) -> SineParams:
     Returns:
         `SineParams` instance.
     """
-    result = model.Func.FuncTH.GetSine(name, 0.0, 0, 0, 0.0)
-    period = com_data(result, 0)
-    if period is not None:
-        return SineParams(
-            period=period,
-            steps=com_data(result, 1, 0),
-            cycles=com_data(result, 2, 0),
-            amplitude=com_data(result, 3, 0.0),
-        )
-    return SineParams()
+    v = required_values("Func.FuncTH.GetSine", name,
+        lambda: model.Func.FuncTH.GetSine(name, 0.0, 0, 0, 0.0), valid_numbers, integer, integer, valid_numbers)
+    return SineParams(*v)
 
 
 def set_func_th_sine(
@@ -360,15 +343,9 @@ def get_func_th_triangular(model, name: str) -> TriangularParams:
     Returns:
         `TriangularParams` instance.
     """
-    result = model.Func.FuncTH.GetTriangular(name, 0.0, 0, 0.0)
-    period = com_data(result, 0)
-    if period is not None:
-        return TriangularParams(
-            period=period,
-            cycles=com_data(result, 1, 0),
-            amplitude=com_data(result, 2, 0.0),
-        )
-    return TriangularParams()
+    v = required_values("Func.FuncTH.GetTriangular", name,
+        lambda: model.Func.FuncTH.GetTriangular(name, 0.0, 0, 0.0), valid_numbers, integer, valid_numbers)
+    return TriangularParams(*v)
 
 
 def set_func_th_triangular(
@@ -413,15 +390,10 @@ def get_func_th_user(model, name: str) -> Tuple[List[float], List[float]]:
         - `times`: list of times [s]
         - `values`: list of values
     """
-    result = model.Func.FuncTH.GetUser(name, 0, [], [])
-    num = com_data(result, 0, 0)
-    times = com_data(result, 1)
-    values = com_data(result, 2)
-    ret = com_ret(result)
-    
-    if ret == 0 and num > 0:
-        return (list(times) if times else [], list(values) if values else [])
-    return ([], [])
+    count, times, values = required_fields("Func.FuncTH.GetUser", name,
+        lambda: model.Func.FuncTH.GetUser(name, 0, [], []), 3,
+        validate=lambda n, x, y: valid_columns(n, x, y) and valid_numbers(*(x or ())) and valid_numbers(*(y or ())))
+    return list(times or ()), list(values or ())
 
 
 def set_func_th_user(
@@ -466,20 +438,11 @@ def get_func_th_user_periodic(model, name: str) -> Tuple[List[float], List[float
         - `values`: list of values
         - `cycles`: number of cycles
     """
-    result = model.Func.FuncTH.GetUserPeriodic(name, 0, [], [], 0)
-    num = com_data(result, 0, 0)
-    times = com_data(result, 1)
-    values = com_data(result, 2)
-    cycles = com_data(result, 3, 0)
-    ret = com_ret(result)
-    
-    if ret == 0 and num > 0:
-        return (
-            list(times) if times else [],
-            list(values) if values else [],
-            cycles
-        )
-    return ([], [], 0)
+    cycles, count, times, values = required_fields("Func.FuncTH.GetUserPeriodic", name,
+        lambda: model.Func.FuncTH.GetUserPeriodic(name, 0, 0, [], []), 4,
+        validate=lambda c, n, x, y: type(c) is int and c >= 0 and valid_columns(n, x, y)
+            and valid_numbers(*(x or ())) and valid_numbers(*(y or ())))
+    return list(times or ()), list(values or ()), cycles
 
 
 def set_func_th_user_periodic(
@@ -505,4 +468,4 @@ def set_func_th_user_periodic(
     num = len(times)
     invalidate_table_metadata(model)
     invalidate_creation_names(model)
-    return checked_result(model.Func.FuncTH.SetUserPeriodic(name, num, times, values, cycles), context="Func.FuncTH.SetUserPeriodic")
+    return checked_result(model.Func.FuncTH.SetUserPeriodic(name, cycles, num, times, values), context="Func.FuncTH.SetUserPeriodic")

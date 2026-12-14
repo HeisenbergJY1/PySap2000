@@ -48,12 +48,21 @@ Usage:
     group._delete(model)
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
-from PySap2000.com_helper import com_data, com_ret
-
 from dataclasses import dataclass
-from typing import List, Tuple, Optional, ClassVar
+from typing import ClassVar, List, Optional, Tuple
+
+from PySap2000._creation import creation_write
+from PySap2000._names import NameInput, normalize_names
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    integer,
+    read_name_list,
+    read_object_members,
+    required_values,
+)
+from PySap2000.contracts import model_operation
 
 from .enums import GroupObjectType
 
@@ -129,7 +138,7 @@ class Group:
         """
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
-        return com_ret(model.GroupDef.SetGroup(
+        return creation_write(lambda: model.GroupDef.SetGroup(
             self.name,
             self.color,
             self.for_selection,
@@ -152,38 +161,12 @@ class Group:
         Returns:
             self
         """
-        result = model.GroupDef.GetGroup(
-            self.name,
-            0,      # color
-            False,  # SpecifiedForSelection
-            False,  # SpecifiedForSectionCutDefinition
-            False,  # SpecifiedForSteelDesign
-            False,  # SpecifiedForConcreteDesign
-            False,  # SpecifiedForAluminumDesign
-            False,  # SpecifiedForColdFormedDesign
-            False,  # SpecifiedForStaticNLActiveStage
-            False,  # SpecifiedForBridgeResponseOutput
-            False,  # SpecifiedForAutoSeismicOutput
-            False,  # SpecifiedForAutoWindOutput
-            False   # SpecifiedForMassAndWeight
-        )
-        
-        color = com_data(result, 0)
-        if color is not None:
-            self.color = com_data(result, 0, -1)
-            self.for_selection = com_data(result, 1, True)
-            self.for_section_cut = com_data(result, 2, True)
-            self.for_steel_design = com_data(result, 3, True)
-            self.for_concrete_design = com_data(result, 4, True)
-            self.for_aluminum_design = com_data(result, 5, True)
-            self.for_cold_formed_design = com_data(result, 6, True)
-            self.for_static_nl_stage = com_data(result, 7, True)
-            self.for_bridge_output = com_data(result, 8, True)
-            self.for_auto_seismic_output = com_data(result, 9, False)
-            self.for_auto_wind_output = com_data(result, 10, False)
-            self.for_mass_and_weight = com_data(result, 11, True)
-            # `result[12]` is the return code.
-        
+        values = required_values("GroupDef.GetGroup", self.name,
+                                 lambda: model.GroupDef.GetGroup(self.name, 0, *([False] * 11)),
+                                 integer, *([boolean] * 11))
+        (self.color, self.for_selection, self.for_section_cut, self.for_steel_design, self.for_concrete_design,
+         self.for_aluminum_design, self.for_cold_formed_design, self.for_static_nl_stage, self.for_bridge_output,
+         self.for_auto_seismic_output, self.for_auto_wind_output, self.for_mass_and_weight) = values
         return self
     
     def _delete(self, model) -> int:
@@ -212,6 +195,7 @@ class Group:
         return model.GroupDef.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """
         Get the list of all group names
@@ -219,11 +203,7 @@ class Group:
         Returns:
             List of group names
         """
-        result = model.GroupDef.GetNameList(0, [])
-        num_names = com_data(result, 0, 0)
-        if num_names > 0 and com_data(result, 1):
-            return list(com_data(result, 1))
-        return []
+        return read_name_list(model, "GroupDef")
     
     # ==================== Class methods ====================
     
@@ -248,7 +228,7 @@ class Group:
         return group
     
     @classmethod
-    def get_all(cls, model, names: List[str] = None) -> List['Group']:
+    def get_all(cls, model, names: Optional[NameInput] = None) -> List['Group']:
         """
         Get all groups
         
@@ -266,7 +246,7 @@ class Group:
         """
         if names is None:
             names = cls.get_name_list(model)
-        return [cls.get_by_name(model, name) for name in names]
+        return [cls.get_by_name(model, name) for name in normalize_names(names)]
     
     # ==================== Instance methods ====================
     
@@ -311,6 +291,7 @@ class Group:
         invalidate_table_metadata(model)
         return com_ret(model.GroupDef.Clear(self.name), context="GroupDef.Clear")
     
+    @model_operation(read_only=True)
     def get_assignments(self, model) -> List[GroupAssignment]:
         """
         Get all objects assigned to the group
@@ -326,23 +307,10 @@ class Group:
             for a in assignments:
                 print(f"{a.object_type.name}: {a.object_name}")
         """
-        result = model.GroupDef.GetAssignments(self.name, 0, [], [])
-        
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            obj_types = com_data(result, 1)
-            obj_names = com_data(result, 2)
-            if obj_types and obj_names:
-                return [
-                    GroupAssignment(
-                        object_type=GroupObjectType(obj_types[i]),
-                        object_name=obj_names[i]
-                    )
-                    for i in range(num_items)
-                ]
-        
-        return []
-    
+        return [GroupAssignment(GroupObjectType(code), name)
+                for code, name in self.get_assignments_raw(model)]
+
+    @model_operation(read_only=True)
     def get_assignments_raw(self, model) -> List[Tuple[int, str]]:
         """
         Get all objects assigned to the group in raw form
@@ -358,17 +326,11 @@ class Group:
             for obj_type, obj_name in assignments:
                 print(f"Type {obj_type}: {obj_name}")
         """
-        result = model.GroupDef.GetAssignments(self.name, 0, [], [])
-        
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            obj_types = com_data(result, 1)
-            obj_names = com_data(result, 2)
-            if obj_types and obj_names:
-                return [(obj_types[i], obj_names[i]) for i in range(num_items)]
-        
-        return []
-    
+        return read_object_members("GroupDef.GetAssignments", self.name,
+                                   lambda: model.GroupDef.GetAssignments(self.name, 0, [], []),
+                                   set(GroupObjectType))
+
+    @model_operation(read_only=True)
     def get_member_count(self, model) -> int:
         """
         Get the number of objects in the group
@@ -379,9 +341,8 @@ class Group:
         Returns:
             Number of objects
         """
-        result = model.GroupDef.GetAssignments(self.name, 0, [], [])
-        return com_data(result, 0, 0)
-    
+        return len(self.get_assignments_raw(model))
+
     def get_members_by_type(
         self, 
         model, 

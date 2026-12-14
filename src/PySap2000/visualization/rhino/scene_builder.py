@@ -64,6 +64,7 @@ class RhinoSceneBuilder:
         categories=None,
         incremental=False,
         require_complete=False,
+        progress=None,
     ):
         """Import a scene into one owned layer tree.
 
@@ -73,7 +74,12 @@ class RhinoSceneBuilder:
         removes stale placements owned by the same model and root.
         Incremental imports retain matching Rhino objects and require a complete
         source read. Set require_complete to protect a forced rebuild as well.
+        Optional ``progress(stage, completed, total)`` reports real stage counts.
         """
+        from PySap2000.utils.progress import progress_reporter
+        reporter = progress_reporter(progress)
+        progress_options = {"progress": reporter} if progress is not None else {}
+        reporter("Validating imported geometry")
         options = options or DisplayOptions(solid=True)
         changes = {}
         if create_solid is not None:
@@ -92,7 +98,8 @@ class RhinoSceneBuilder:
                         stats=dict(total=0, success=0, failed=len(issues), degraded=0, partial=0),
                         objects={}, issues=issues, source_id=source_id or scene.metadata.model_id,
                         partial=False, retained_objects={})
-        prepared = prepare_scene(scene, options, source_id=source_id)
+        prepared = prepare_scene(scene, options, source_id=source_id, **progress_options)
+        reporter("Organizing Rhino layers")
         grouped = defaultdict(list)
         placements = None
         if categories is not None:
@@ -124,6 +131,7 @@ class RhinoSceneBuilder:
             host = self._host
         old = {}
         if replace_existing:
+            reporter("Checking existing imported geometry")
             ownership = {"signatures": True} if incremental else {}
             old = host.owned_objects(prepared.source_id, layer_name, **ownership)
         routing = dict(organize_by_group=organize_by_group, organize_by_type=organize_by_type,
@@ -142,7 +150,7 @@ class RhinoSceneBuilder:
             old_by_identity[value[1]].append(guid)
         token = host.begin_edit()
         try:
-            for identity, items in grouped.items():
+            for identity, items in reporter.items("Writing Rhino geometry", grouped.items()):
                 created, placed_guids = [], []
                 previous = old_by_identity.get(identity, ())
                 kept, modified, superseded = set(), set(), set()
@@ -249,7 +257,7 @@ class RhinoSceneBuilder:
                     and value[1][0] in options.kinds
                     and value[1][0] in scene.metadata.object_kinds
                 ]
-                for guid in stale:
+                for guid in reporter.items("Removing stale imported objects", stale):
                     try:
                         host.delete([guid])
                         counts_by_action["deleted"] += 1
@@ -268,6 +276,7 @@ class RhinoSceneBuilder:
                             )
                         )
         finally:
+            reporter("Refreshing Rhino views")
             host.end_edit(token)
         self.created_guids = [guid for values in objects.values() for guid in values]
         counts = Counter(key[0] for key in grouped)

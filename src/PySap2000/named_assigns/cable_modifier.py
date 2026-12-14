@@ -20,11 +20,13 @@ Modifier array (3 values):
 - [2] weight: Weight
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
 from dataclasses import dataclass
-from typing import List, Optional, ClassVar
-from PySap2000.com_helper import com_ret, com_data
+from typing import ClassVar, List, Optional
+
+from PySap2000._creation import creation_write
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import com_ret, read_name_list, required_values, vector
+from PySap2000.contracts import model_operation
 
 
 @dataclass
@@ -69,12 +71,11 @@ class NamedCableModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
-        return com_ret(model.NamedAssign.ModifierCable.SetModifiers(
+        return creation_write(lambda: model.NamedAssign.ModifierCable.SetModifiers(
             self.name, self.to_list()
-        ))
+        ), context="NamedAssign.ModifierCable.SetModifiers")
     
     def _get(self, model) -> int:
         """
@@ -86,17 +87,12 @@ class NamedCableModifier:
         Returns:
             `0` on success
         """
-        result = model.NamedAssign.ModifierCable.GetModifiers(
-            self.name, [0.0] * 3
+        values, = required_values(
+            "NamedAssign.ModifierCable.GetModifiers", self.name,
+            lambda: model.NamedAssign.ModifierCable.GetModifiers(self.name, [0.0] * 3), vector(3),
         )
-        
-        values = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and values and len(values) >= 3:
-            self.area = values[0]
-            self.mass = values[1]
-            self.weight = values[2]
-        return ret if isinstance(ret, int) else -1
+        self.area, self.mass, self.weight = values
+        return 0
     
     def _delete(self, model) -> int:
         """
@@ -108,7 +104,6 @@ class NamedCableModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         return com_ret(model.NamedAssign.ModifierCable.Delete(self.name))
@@ -124,7 +119,6 @@ class NamedCableModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         ret = com_ret(model.NamedAssign.ModifierCable.ChangeName(self.name, new_name))
@@ -138,13 +132,10 @@ class NamedCableModifier:
         return model.NamedAssign.ModifierCable.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """Get all modifier names"""
-        result = model.NamedAssign.ModifierCable.GetNameList(0, [])
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-        return []
+        return read_name_list(model, "NamedAssign.ModifierCable")
     
     @classmethod
     def get_by_name(cls, model, name: str) -> Optional["NamedCableModifier"]:

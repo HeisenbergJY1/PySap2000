@@ -27,11 +27,13 @@ Modifier array (10 values):
 - [9] weight: Weight
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
 from dataclasses import dataclass
-from typing import List, Optional, ClassVar
-from PySap2000.com_helper import com_ret, com_data
+from typing import ClassVar, List, Optional
+
+from PySap2000._creation import creation_write
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import com_ret, read_name_list, required_values, vector
+from PySap2000.contracts import model_operation
 
 
 @dataclass
@@ -98,12 +100,11 @@ class NamedAreaModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
-        return com_ret(model.NamedAssign.ModifierArea.SetModifiers(
+        return creation_write(lambda: model.NamedAssign.ModifierArea.SetModifiers(
             self.name, self.to_list()
-        ))
+        ), context="NamedAssign.ModifierArea.SetModifiers")
     
     def _get(self, model) -> int:
         """
@@ -115,18 +116,12 @@ class NamedAreaModifier:
         Returns:
             `0` on success
         """
-        result = model.NamedAssign.ModifierArea.GetModifiers(
-            self.name, [0.0] * 10
+        values, = required_values(
+            "NamedAssign.ModifierArea.GetModifiers", self.name,
+            lambda: model.NamedAssign.ModifierArea.GetModifiers(self.name, [0.0] * 10), vector(10),
         )
-        
-        values = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and values and len(values) >= 10:
-            self.f11, self.f22, self.f12 = values[0], values[1], values[2]
-            self.m11, self.m22, self.m12 = values[3], values[4], values[5]
-            self.v13, self.v23 = values[6], values[7]
-            self.mass, self.weight = values[8], values[9]
-        return ret if isinstance(ret, int) else -1
+        self.f11, self.f22, self.f12, self.m11, self.m22, self.m12, self.v13, self.v23, self.mass, self.weight = values
+        return 0
     
     def _delete(self, model) -> int:
         """
@@ -138,7 +133,6 @@ class NamedAreaModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         return com_ret(model.NamedAssign.ModifierArea.Delete(self.name))
@@ -154,7 +148,6 @@ class NamedAreaModifier:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         ret = com_ret(model.NamedAssign.ModifierArea.ChangeName(self.name, new_name))
@@ -168,13 +161,10 @@ class NamedAreaModifier:
         return model.NamedAssign.ModifierArea.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """Get all modifier names"""
-        result = model.NamedAssign.ModifierArea.GetNameList(0, [])
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-        return []
+        return read_name_list(model, "NamedAssign.ModifierArea")
     
     @classmethod
     def get_by_name(cls, model, name: str) -> Optional["NamedAreaModifier"]:

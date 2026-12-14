@@ -41,15 +41,15 @@ def test_design_rejects_every_missing_column(case):
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c[1])
-def test_design_failure_and_empty_are_distinct_in_strict_mode(case, monkeypatch):
+def test_design_failure_and_empty_are_distinct_regardless_of_strict_mode(case, monkeypatch):
     response = [1, *[[v] for v in case[-1]], 9]
     monkeypatch.setattr(config, "strict_mode", False)
-    assert read(case, response) == []
+    with pytest.raises(COMError):
+        read(case, response)
     monkeypatch.setattr(config, "strict_mode", True)
     with pytest.raises(COMError):
         read(case, response)
     assert read(case, [0, *[[] for _ in case[-1]], 0]) == []
-
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c[1])
 def test_design_rejects_nonfinite_values(case):
@@ -74,3 +74,13 @@ def test_design_row_with_error_does_not_pass():
     from PySap2000.design.enums import RatioType
     row = SteelSummaryResult("F", 0.0, RatioType.NONE, 0.0, "C", error_summary="design failed")
     assert not row.passed
+
+
+@pytest.mark.parametrize("case", [CASES[i] for i in (0, 1, 2, 4)], ids=lambda c: c[1])
+def test_unknown_native_design_enum_does_not_become_a_default(case):
+    values = list(case[-1])
+    column = next(i for i, value in enumerate(values) if type(value) is int)
+    for bad in (True, 1.0, 999999):
+        values[column] = bad
+        with pytest.raises(ResultError):
+            read(case, [1, *[[v] for v in values], 0])

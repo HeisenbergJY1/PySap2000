@@ -28,17 +28,27 @@ Usage:
     shell._create(model)
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
-
-
 from dataclasses import dataclass, field
-from typing import Optional, List, ClassVar
 from enum import IntEnum
-from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
+from typing import ClassVar, List, Optional
 
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import (
+    boolean,
+    checked_result,
+    com_ret,
+    integer,
+    optional_text,
+    propagate_com_error,
+    read_name_list,
+    required_values,
+    text,
+    valid_numbers,
+    vector,
+)
+from PySap2000.contracts import model_operation
 
 
 class AreaSectionType(IntEnum):
@@ -112,6 +122,7 @@ class AreaSection:
     include_drilling_dof: bool = False
     incompatible_modes: bool = True
     arc_angle: float = 360.0
+    coordinate_system: str = "Global"
     color: int = -1
     notes: str = ""
     guid: Optional[str] = None
@@ -127,16 +138,7 @@ class AreaSection:
     @classmethod
     def get_all(cls, model, prop_type: AreaSectionType = AreaSectionType.ALL) -> List['AreaSection']:
         """Get all area properties."""
-        names = cls.get_name_list(model, prop_type)
-        props = []
-        for name in names:
-            try:
-                prop = cls.get_by_name(model, name)
-                props.append(prop)
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="section/area_section.py")
-                pass
-        return props
+        return [cls.get_by_name(model, name) for name in cls.get_name_list(model, prop_type)]
     
     @staticmethod
     def get_count(model) -> int:
@@ -144,11 +146,10 @@ class AreaSection:
         return model.PropArea.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model, prop_type: AreaSectionType = AreaSectionType.ALL) -> List[str]:
         """Get the list of area property names."""
-        result = model.PropArea.GetNameList(0, [], prop_type.value)
-        names = com_data(result, 1)
-        return list(names) if names else []
+        return read_name_list(model, "PropArea", prop_type.value)
     
     def change_name(self, model, new_name: str) -> int:
         """Rename the property."""
@@ -161,11 +162,9 @@ class AreaSection:
     
     def get_modifiers(self, model) -> AreaModifiers:
         """Get property modifiers."""
-        result = model.PropArea.GetModifiers(self.name, [])
-        values = com_data(result, 0)
-        if values and len(values) >= 10:
-            return AreaModifiers.from_list(list(values))
-        return AreaModifiers()
+        values, = required_values("PropArea.GetModifiers", self.name,
+                                  lambda: model.PropArea.GetModifiers(self.name, []), vector(10))
+        return AreaModifiers.from_list(list(values))
     
     def set_modifiers(self, model, modifiers: AreaModifiers) -> int:
         """Set property modifiers."""
@@ -174,72 +173,46 @@ class AreaSection:
 
     def _get(self, model) -> 'AreaSection':
         """Load area property data from SAP2000."""
-        result = model.PropArea.GetTypeOAPI(self.name)
-        type_val = com_data(result, 0)
-        ret = com_ret(result)
-        if type_val is None:
-            from PySap2000.exceptions import SectionError
-            raise SectionError(f"Failed to get type for area property {self.name}")
-        if ret != 0:
-            from PySap2000.exceptions import SectionError
-            raise SectionError(f"Area property {self.name} does not exist")
-        try:
-            self.prop_type = AreaSectionType(type_val)
-        except ValueError:
-            self.prop_type = AreaSectionType.SHELL
-        
+        kind, = required_values("PropArea.GetTypeOAPI", self.name, lambda: model.PropArea.GetTypeOAPI(self.name),
+                                lambda value: integer(value) and value in (1, 2, 3))
+        self.prop_type = AreaSectionType(kind)
         if self.prop_type == AreaSectionType.SHELL:
             self._get_shell(model)
         elif self.prop_type == AreaSectionType.PLANE:
             self._get_plane(model)
-        elif self.prop_type == AreaSectionType.ASOLID:
+        else:
             self._get_asolid(model)
         return self
     
     def _get_shell(self, model):
         """Load shell property data."""
-        result = model.PropArea.GetShell_1(self.name)
-        if com_data(result, 0) is not None:
-            try:
-                self.shell_type = ShellType(com_data(result, 0))
-            except ValueError:
-                self.shell_type = ShellType.SHELL_THIN
-            self.include_drilling_dof = com_data(result, 1, default=False)
-            self.material = com_data(result, 2, default="") or ""
-            self.material_angle = com_data(result, 3, default=0.0)
-            self.membrane_thickness = com_data(result, 4, default=0.0)
-            self.bending_thickness = com_data(result, 5, default=0.0)
-            self.color = com_data(result, 6, default=-1)
-            self.notes = com_data(result, 7, default="") or ""
-            self.guid = com_data(result, 8) or None
+        values = required_values(
+            "PropArea.GetShell_1", self.name, lambda: model.PropArea.GetShell_1(self.name),
+            lambda v: integer(v) and v in set(ShellType), boolean, text, valid_numbers, valid_numbers,
+            valid_numbers, integer, optional_text, optional_text,
+        )
+        self.shell_type = ShellType(values[0])
+        (self.include_drilling_dof, self.material, self.material_angle, self.membrane_thickness,
+         self.bending_thickness, self.color, self.notes, self.guid) = values[1:]
     
     def _get_plane(self, model):
         """Load plane property data."""
-        result = model.PropArea.GetPlane(self.name)
-        if com_data(result, 0) is not None:
-            try:
-                self.plane_type = PlaneType(com_data(result, 0))
-            except ValueError:
-                self.plane_type = PlaneType.PLANE_STRESS
-            self.material = com_data(result, 1, default="") or ""
-            self.material_angle = com_data(result, 2, default=0.0)
-            self.membrane_thickness = com_data(result, 3, default=0.0)
-            self.incompatible_modes = com_data(result, 4, default=True)
-            self.color = com_data(result, 5, default=-1)
-            self.notes = com_data(result, 6, default="") or ""
-            self.guid = com_data(result, 7) or None
+        values = required_values(
+            "PropArea.GetPlane", self.name, lambda: model.PropArea.GetPlane(self.name),
+            lambda v: integer(v) and v in set(PlaneType), text, valid_numbers, valid_numbers,
+            boolean, integer, optional_text, optional_text,
+        )
+        self.plane_type = PlaneType(values[0])
+        (self.material, self.material_angle, self.membrane_thickness, self.incompatible_modes,
+         self.color, self.notes, self.guid) = values[1:]
     
     def _get_asolid(self, model):
         """Load axisymmetric solid property data."""
-        result = model.PropArea.GetAsolid(self.name)
-        if com_data(result, 0) is not None:
-            self.material = com_data(result, 0, default="") or ""
-            self.material_angle = com_data(result, 1, default=0.0)
-            self.arc_angle = com_data(result, 2, default=360.0)
-            self.incompatible_modes = com_data(result, 3, default=True)
-            self.color = com_data(result, 4, default=-1)
-            self.notes = com_data(result, 5, default="") or ""
-            self.guid = com_data(result, 6) or None
+        (self.material, self.material_angle, self.arc_angle, self.incompatible_modes, self.coordinate_system,
+         self.color, self.notes, self.guid) = required_values(
+            "PropArea.GetAsolid", self.name, lambda: model.PropArea.GetAsolid(self.name),
+            text, valid_numbers, valid_numbers, boolean, text, integer, optional_text, optional_text,
+        )
 
     def _create(self, model) -> int:
         """Create the area property in SAP2000."""
@@ -250,7 +223,7 @@ class AreaSection:
                 existing = creation_names(model, self._object_type)
                 if self.name in existing:
                     _log.warning(f"AreaSection '{self.name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="section/area_section.py")
                 pass
@@ -267,7 +240,7 @@ class AreaSection:
     def _create_shell(self, model) -> int:
         """Create a shell property."""
         invalidate_table_metadata(model)
-        return com_ret(model.PropArea.SetShell_1(
+        return creation_write(lambda: model.PropArea.SetShell_1(
             self.name,
             self.shell_type.value if self.shell_type else ShellType.SHELL_THIN.value,
             self.include_drilling_dof,
@@ -283,7 +256,7 @@ class AreaSection:
     def _create_plane(self, model) -> int:
         """Create a plane property."""
         invalidate_table_metadata(model)
-        return com_ret(model.PropArea.SetPlane(
+        return creation_write(lambda: model.PropArea.SetPlane(
             self.name,
             self.plane_type.value if self.plane_type else PlaneType.PLANE_STRESS.value,
             self.material,
@@ -298,12 +271,13 @@ class AreaSection:
     def _create_asolid(self, model) -> int:
         """Create an axisymmetric solid property."""
         invalidate_table_metadata(model)
-        return com_ret(model.PropArea.SetAsolid(
+        return creation_write(lambda: model.PropArea.SetAsolid(
             self.name,
             self.material,
             self.material_angle,
             self.arc_angle,
             self.incompatible_modes,
+            self.coordinate_system,
             self.color,
             self.notes,
             self.guid or ""

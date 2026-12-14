@@ -1,3 +1,6 @@
+import pytest
+
+from PySap2000.exceptions import COMError
 from PySap2000.loading import (
     ComboCaseType,
     get_combo_case_items,
@@ -11,7 +14,7 @@ class FakeRespCombo:
         self.result = result
         self.set_calls = []
 
-    def GetCaseList_1(self, name, number_items, case_types, case_names, mode_numbers):
+    def GetCaseList_1(self, name, number_items, case_types, case_names, mode_numbers, scale_factors):
         return self.result
 
     def SetCaseList_1(self, name, case_type, case_name, mode_number, scale_factor):
@@ -66,16 +69,18 @@ def test_get_combo_case_items_preserves_mode_numbers():
     assert [item.scale_factor for item in items] == [1.0, 0.5]
 
 
-def test_get_combo_case_list_supports_legacy_five_item_return_shape():
-    model = FakeModel([1, (0,), ("DEAD",), (2.5,), 0])
-
-    case_types, case_names, factors = get_combo_case_list(model, "COMB")
-    items = get_combo_case_items(model, "COMB")
-
-    assert case_types == [ComboCaseType.LOAD_CASE]
-    assert case_names == ["DEAD"]
-    assert factors == [2.5]
-    assert items[0].mode_number == 0
+@pytest.mark.parametrize(
+    "reply",
+    [
+        [1, (0,), ("DEAD",), (2.5,), 0],
+        [1, (0,), ("DEAD",), (), (2.5,), 0],
+        [0, (), (), (), (), 9],
+    ],
+)
+def test_combo_read_rejects_missing_columns_and_nonzero_status(reply):
+    for fn in (get_combo_case_items, get_combo_case_list):
+        with pytest.raises(COMError, match="RespCombo.GetCaseList_1"):
+            fn(FakeModel(reply), "COMB")
 
 
 def test_set_combo_case_list_keeps_default_mode_number_zero():

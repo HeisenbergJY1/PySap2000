@@ -40,25 +40,33 @@ Usage:
     print(f"Section: {frame.section}")
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
-
-
 import math
 from dataclasses import dataclass, field
-from typing import Optional, List, Tuple, Union, ClassVar
+from typing import ClassVar, List, Optional, Tuple, Union
+
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._names import NameInput, normalize_names
+from PySap2000._loaded import LoadedFields, fresh_read
+from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import (
+    com_ret,
+    propagate_com_error,
+    read_name_list,
+    required_fields,
+    valid_name,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
 
 # Import enums from the frame package to avoid duplication.
 from PySap2000.frame.enums import (
-    FrameType,
-    FrameSectionType,
-    FrameReleaseType,
-    ItemType,
     SECTION_TYPE_NAMES,
+    FrameReleaseType,
+    FrameSectionType,
+    FrameType,
+    ItemType,
 )
-from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
 
 
 # Map section types to SAP2000 getter methods.
@@ -72,7 +80,7 @@ SECTION_TYPE_METHOD_MAP = {
 
 
 @dataclass
-class Frame:
+class Frame(LoadedFields):
     """
     Frame element data object.
 
@@ -120,7 +128,7 @@ class Frame:
     
     # Read-only attributes
     length: Optional[float] = field(default=None, repr=False)
-    weight: float = 0.0  # Frame weight [kg]
+    weight: Optional[float] = None  # Mass [kg]; None until calculated
     guid: Optional[str] = None
     
     # Optional attributes
@@ -154,7 +162,7 @@ class Frame:
                 existing = creation_names(model, self._object_type)
                 if user_name in existing:
                     _log.warning(f"Frame '{user_name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="structure_core/frame.py")
                 pass
@@ -164,16 +172,11 @@ class Frame:
             # Check whether the section exists
             self._check_section_exists(model, section, _log)
             invalidate_table_metadata(model)
-            result = model.FrameObj.AddByCoord(
+            return creation_write(lambda: model.FrameObj.AddByCoord(
                 self.start_x, self.start_y or 0, self.start_z or 0,
                 self.end_x, self.end_y or 0, self.end_z or 0,
                 "", section, user_name, self.coordinate_system
-            )
-            assigned_name = com_data(result, index=0)
-            ret = com_ret(result)
-            if ret == 0 and assigned_name:
-                self.no = assigned_name
-            return ret
+            ), context="FrameObj.AddByCoord", assign_to=self)
         
         # Create by points
         if self.start_point is not None and self.end_point is not None:
@@ -183,15 +186,10 @@ class Frame:
             self._check_section_exists(model, section, _log)
 
             invalidate_table_metadata(model)
-            result = model.FrameObj.AddByPoint(
+            return creation_write(lambda: model.FrameObj.AddByPoint(
                 str(self.start_point), str(self.end_point),
                 "", section, user_name
-            )
-            assigned_name = com_data(result, index=0)
-            ret = com_ret(result)
-            if ret == 0 and assigned_name:
-                self.no = assigned_name
-            return ret
+            ), context="FrameObj.AddByPoint", assign_to=self)
         
         from PySap2000.exceptions import FrameError
         raise FrameError("Frame creation requires points or coordinates")
@@ -219,20 +217,20 @@ class Frame:
             propagate_com_error(_com_exc, context="structure_core/frame.py")
             pass
     
+    @fresh_read
     def _get(self, model, *, include_details: bool = True, calculate_weight: bool = True) -> 'Frame':
         """Read basic data, optionally enriching it with detail and mass.
 
         Existing callers keep the full read. Use ``get_basic`` when only
         connectivity and section assignment are needed.
         """
-        from PySap2000.com_helper import readback_data
         no_str = str(self.no)
-        start, end = readback_data(model.FrameObj.GetPoints(no_str), 2,
-                                   context=f"FrameObj.GetPoints({no_str})")
-        section, auto = readback_data(model.FrameObj.GetSection(no_str), 2,
-                                      context=f"FrameObj.GetSection({no_str})")
+        start, end = self.get_endpoints(model, no_str)
+        section, auto = required_fields("FrameObj.GetSection", no_str, lambda: model.FrameObj.GetSection(no_str),
+                                        2, validate=lambda name, auto: valid_name(name) and isinstance(auto, str))
         self.start_point, self.end_point = start, end
         self.section, self.s_auto = section, auto or ""
+        self._mark_loaded("start_point", "end_point", "section", "s_auto")
         if include_details:
             self._get_section_type(model)
             self._get_local_axes(model)
@@ -241,6 +239,8 @@ class Frame:
             self._calculate_length(model)
         if calculate_weight:
             self._calculate_weight(model)
+        else:
+            self.weight = None
         return self
 
     def _delete(self, model) -> int:
@@ -281,60 +281,46 @@ class Frame:
     
     def _get_section_type(self, model):
         """Fetch the section type."""
-        if self.section:
-            try:
-                result = model.PropFrame.GetTypeOAPI(self.section)
-                type_val = com_data(result, index=0)
-                if type_val is not None:
-                    self.section_type = FrameSectionType(type_val)
-                    self.section_type_name = SECTION_TYPE_NAMES.get(
-                        self.section_type, self.section_type.name
-                    )
-            except (ValueError, Exception):
-                pass
-    
+        from PySap2000.section.frame_section import read_section_type
+        kind = read_section_type(model, self.section)
+        try:
+            self.section_type = FrameSectionType(kind)
+        except ValueError:
+            self.section_type = None
+            self.section_type_name = f"Unknown type ({kind})"
+        else:
+            self.section_type_name = SECTION_TYPE_NAMES.get(self.section_type, self.section_type.name)
+        self._mark_loaded("section_type", "section_type_name")
+
     def _get_local_axes(self, model):
-        """Fetch local axis information."""
-        try:
-            result = model.FrameObj.GetLocalAxes(str(self.no))
-            self.local_axis_angle = com_data(result, index=0, default=0.0)
-            self.advanced_axes = com_data(result, index=1, default=False)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/frame.py")
-            pass
-    
+        name = str(self.no)
+        self.local_axis_angle, self.advanced_axes = required_fields(
+            "FrameObj.GetLocalAxes", name, lambda: model.FrameObj.GetLocalAxes(name), 2,
+            validate=lambda angle, advanced: valid_numbers(angle) and isinstance(advanced, bool),
+        )
+        self._mark_loaded("local_axis_angle", "advanced_axes")
+
     def _get_releases(self, model):
-        """Fetch end release information."""
-        try:
-            result = model.FrameObj.GetReleases(str(self.no))
-            ri = com_data(result, index=0)
-            rj = com_data(result, index=1)
-            if ri is not None:
-                self.release_i = tuple(ri)
-            if rj is not None:
-                self.release_j = tuple(rj)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/frame.py")
-            pass
-    
+        from PySap2000.frame.release import get_frame_release
+
+        release = get_frame_release(model, str(self.no))
+        self.release_i, self.release_j = release.release_i, release.release_j
+        self._mark_loaded("release_i", "release_j")
+
     def _get_guid(self, model):
-        """Fetch the frame GUID."""
-        try:
-            result = model.FrameObj.GetGUID(str(self.no))
-            self.guid = com_data(result, index=0)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/frame.py")
-            pass
-    
+        name = str(self.no)
+        self.guid, = required_fields("FrameObj.GetGUID", name, lambda: model.FrameObj.GetGUID(name),
+                                     1, validate=valid_name)
+        self._mark_loaded("guid")
+
     def _calculate_length(self, model, point_cache: dict = None):
         """Compute length without loading point selection/GUID state or rounding."""
-        from PySap2000.com_helper import readback_data
         coordinates = []
         for name in (str(self.start_point), str(self.end_point)):
             point = point_cache.get(name) if point_cache is not None else None
             if point is None:
-                point = readback_data(model.PointObj.GetCoordCartesian(name), 3,
-                                      context=f"PointObj.GetCoordCartesian({name})")
+                point = required_fields("PointObj.GetCoordCartesian", name,
+                                        lambda: model.PointObj.GetCoordCartesian(name), 3, validate=valid_numbers)
                 if point_cache is not None:
                     point_cache[name] = point
             coordinates.append(point)
@@ -342,6 +328,7 @@ class Frame:
         if not math.isfinite(length):
             raise ValueError(f"Frame {self.no}: coordinates must be finite")
         self.length = length
+        self._mark_loaded("length")
 
     def _calculate_weight(self, model, *, _units_context: bool = False) -> float:
         """Read mass in kg using the same validated path as model statistics."""
@@ -350,31 +337,34 @@ class Frame:
     # ==================== Static Methods ====================
     
     @staticmethod
+    @model_operation(read_only=True)
+    def get_endpoints(model, name: str) -> Tuple[str, str]:
+        """Read the two required endpoint names without a section or coordinates."""
+        name = str(name)
+        return required_fields("FrameObj.GetPoints", name, lambda: model.FrameObj.GetPoints(name),
+                               2, validate=lambda a, b: valid_name(a) and valid_name(b))
+
+    @staticmethod
     def get_count(model) -> int:
         """Return the total number of frames."""
         return model.FrameObj.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """Return the list of all frame names."""
-        result = model.FrameObj.GetNameList(0, [])
-        names = com_data(result, index=1)
-        if names is not None:
-            return list(names)
-        return []
+        return read_name_list(model, "FrameObj")
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_section_name_list(model) -> List[str]:
         """Return the list of all frame section names."""
-        result = model.PropFrame.GetNameList(0, [])
-        names = com_data(result, index=1)
-        if names is not None:
-            return list(names)
-        return []
+        return read_name_list(model, "PropFrame")
     
     # ==================== Class Methods ====================
     
     @classmethod
+    @model_operation(read_only=True, calculations=('length', 'mass_kg'))
     def get_by_name(cls, model, name: str, *, include_details: bool = True,
                     calculate_weight: bool = True) -> 'Frame':
         """Read a frame, keeping the historical full read by default."""
@@ -382,12 +372,14 @@ class Frame:
                                  calculate_weight=calculate_weight)
 
     @classmethod
+    @model_operation(read_only=True)
     def get_basic(cls, model, name: str) -> 'Frame':
         """Read only endpoints and section assignment (two COM calls)."""
         return cls.get_by_name(model, name, include_details=False, calculate_weight=False)
 
     @classmethod
-    def get_all(cls, model, names: List[str] = None) -> List['Frame']:
+    @model_operation(read_only=True, calculations=('length',))
+    def get_all(cls, model, names: Optional[NameInput] = None, *, include_length: bool = True) -> List['Frame']:
         """
         Fetch all frames using the Database Tables API.
 
@@ -397,6 +389,7 @@ class Frame:
         Args:
             model: `SapModel` object
             names: Optional frame name list; `None` fetches all frames
+            include_length: False skips the joint-coordinate table and length calculation.
             
         Returns:
             List of `Frame` objects
@@ -407,95 +400,52 @@ class Frame:
                 print(f"{f.no}: {f.section}, L={f.length}")
         """
         from PySap2000.database_tables import DatabaseTables
-        if names is not None and not names:
+        from PySap2000.database_tables._required import object_rows
+        from PySap2000.structure_core.point import Point
+        target = cls.get_name_list(model) if names is None else normalize_names(names)
+        if not target:
             return []
-        
         with DatabaseTables.read_scope(model):
-            # 1) Fetch frame connectivity in bulk
-            conn_table = DatabaseTables.get_table_for_display(
-                model, "Connectivity - Frame"
-            )
-            if conn_table is None or conn_table.num_records == 0:
-                return []
-        
-            # 2) Fetch section assignments in bulk
-            sec_table = DatabaseTables.get_table_for_display(
-                model, "Frame Section Assignments"
-            )
-            section_map = {}  # {frame_name: (section, s_auto)}
-            if sec_table and sec_table.num_records > 0:
-                for row in sec_table.iter_dicts():
-                    fname = row.get("Frame", "")
-                    section_map[fname] = (
-                        row.get("AnalSect", ""),
-                        row.get("AutoSelect", ""),
-                    )
-        
-            # 3) Fetch point coordinates in bulk for length calculation
-            coord_table = DatabaseTables.get_table_for_display(
-                model, "Joint Coordinates"
-            )
-            point_cache = {}  # {joint_name: (x, y, z)}
-            if coord_table and coord_table.num_records > 0:
-                for row in coord_table.iter_dicts():
-                    jname = row.get("Joint", "")
-                    try:
-                        point_cache[jname] = (
-                            float(row.get("XorR", 0)),
-                            float(row.get("Y", 0)),
-                            float(row.get("Z", 0)),
-                        )
-                    except (ValueError, TypeError):
-                        pass
-        
-            # Build a name filter
-            name_filter = set(str(n) for n in names) if names else None
-        
+            links = object_rows(model, "Connectivity - Frame", "Frame", ("JointI", "JointJ"), target)
+            sections = object_rows(model, "Frame Section Assignments", "Frame", ("AnalSect",), target, optional=("AutoSelect",))
             frames = []
-            for row in conn_table.iter_dicts():
-                frame_name = row.get("Frame", "")
-                if name_filter and frame_name not in name_filter:
-                    continue
-            
-                start_pt = row.get("JointI", "")
-                end_pt = row.get("JointJ", "")
-                sec_info = section_map.get(frame_name, ("", ""))
-            
-                frame = cls(
-                    no=frame_name,
-                    start_point=start_pt,
-                    end_point=end_pt,
-                    section=sec_info[0],
-                    s_auto=sec_info[1] if sec_info[1] else "",
-                )
-            
-                # Compute length from the cache without extra COM calls
-                frame._calculate_length(model, point_cache=point_cache)
-            
+            for name, row in links.items():
+                assignment = sections[name]
+                frame = cls(no=name, start_point=row["JointI"], end_point=row["JointJ"],
+                            section=assignment["AnalSect"], s_auto=assignment.get("AutoSelect") or "")
+                frame._mark_loaded("start_point", "end_point", "section")
+                if "AutoSelect" in assignment:
+                    frame._mark_loaded("s_auto")
                 frames.append(frame)
-        
-            return frames
-    
+            if include_length:
+                joints = {row[key] for row in links.values() for key in ("JointI", "JointJ")}
+                coords = {p.no: (p.x, p.y, p.z) for p in Point.get_all(model, names=list(joints))}
+                for frame in frames:
+                    frame._calculate_length(model, point_cache=coords)
+        return frames
+
     # ==================== Batch Methods ====================
     
     @classmethod
+    @model_operation(read_only=True, calculations=('mass_kg',))
     def calculate_weights_batch(cls, model, frames: List['Frame'] = None) -> dict:
         """Return masses in kg, sharing section/material reads within this call.
 
-        Values are committed to supplied objects only after the entire read and
-        unit restoration succeed. Model assignments (including overrides) are
+        Values are committed to supplied objects only after the entire read
+        succeeds. Display units are never changed. Model assignments (including overrides) are
         authoritative; missing required data raises a contextual error.
         """
         from PySap2000.statistics._usage import calculate
-        from PySap2000.statistics.steel_usage import SteelUsage
+        from PySap2000.statistics.frame_mass import FrameMass
         if frames is not None and not frames:
             return {}
         weights = {}
         calculate(model, "Frame", None if frames is None else [str(f.no) for f in frames],
-                  None, SteelUsage(), object_weights=weights)
+                  None, FrameMass(), object_weights=weights)
         if frames is not None:
             for frame in frames:
                 frame.weight = weights[str(frame.no)]
+                frame._mark_loaded("weight")
         return weights
 
     @classmethod
@@ -534,7 +484,7 @@ class Frame:
                         created(model, frame)
                         succeeded.append(frame)
                     else:
-                        if ret != -1:
+                        if ret is not CreateSkip.ALREADY_EXISTS:
                             invalidate_creation_names(model)
                         failed.append((str(frame.no), f"Return code: {ret}"))
                 except Exception as e:
@@ -548,14 +498,14 @@ class Frame:
     def delete_batch(
         cls, 
         model, 
-        names: List[str]
+        names: NameInput
     ) -> Tuple[List[str], List[Tuple[str, str]]]:
         """
         Delete frames in batch mode.
         
         Args:
             model: `SapModel` object
-            names: Names of frames to delete
+            names: One frame name or an iterable of names to delete
             
         Returns:
             Tuple of successful names and failed `(name, error)` pairs
@@ -566,7 +516,7 @@ class Frame:
         succeeded = []
         failed = []
         
-        for name in names:
+        for name in normalize_names(names):
             try:
                 invalidate_table_metadata(model)
                 invalidate_creation_names(model)
@@ -585,7 +535,7 @@ class Frame:
     def set_section_batch(
         cls, 
         model, 
-        names: List[str], 
+        names: NameInput,
         section: str
     ) -> Tuple[List[str], List[Tuple[str, str]]]:
         """
@@ -593,7 +543,7 @@ class Frame:
         
         Args:
             model: `SapModel` object
-            names: Frame name list
+            names: One frame name or an iterable of names
             section: Section name
             
         Returns:
@@ -606,10 +556,12 @@ class Frame:
                 "W21X44"
             )
         """
+        from PySap2000.utils.validation import validate_object_name
+        section = validate_object_name(section)
         succeeded = []
         failed = []
         
-        for name in names:
+        for name in normalize_names(names):
             try:
                 invalidate_table_metadata(model)
                 ret = com_ret(model.FrameObj.SetSection(str(name), section, ItemType.OBJECT), context="FrameObj.SetSection")

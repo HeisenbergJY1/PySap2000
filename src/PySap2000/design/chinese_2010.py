@@ -7,11 +7,11 @@ Python wrapper for `SapModel.DesignSteel.Chinese_2010`.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import boolean, com_ret, required_values, valid_numbers
 
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Optional, Tuple, Union
+from typing import Tuple, Union
 
 from .enums import ItemType
 
@@ -160,8 +160,8 @@ def get_chinese_2010_preference(model, item: Union[PreferenceItem, int]) -> floa
     Returns:
         Preference value.
     """
-    result = model.DesignSteel.Chinese_2010.GetPreference(int(item), 0.0)
-    return com_data(result, 0, 0.0)
+    return required_values("DesignSteel.Chinese_2010.GetPreference", "design",
+                           lambda: model.DesignSteel.Chinese_2010.GetPreference(int(item), 0.0), valid_numbers)[0]
 
 
 def set_chinese_2010_preference(model, item: Union[PreferenceItem, int], value: float) -> int:
@@ -199,12 +199,8 @@ def get_chinese_2010_overwrite(
     Returns:
         Value and program-determined flag.
     """
-    result = model.DesignSteel.Chinese_2010.GetOverwrite(name, int(item), 0.0, False)
-    value = com_data(result, 0)
-    prog_det = com_data(result, 1)
-    if value is not None and prog_det is not None:
-        return OverwriteResult(value=value, prog_det=bool(prog_det))
-    return OverwriteResult(value=0.0, prog_det=True)
+    return OverwriteResult(*required_values("DesignSteel.Chinese_2010.GetOverwrite", name,
+        lambda: model.DesignSteel.Chinese_2010.GetOverwrite(name, int(item), 0.0, False), valid_numbers, boolean))
 
 
 def set_chinese_2010_overwrite(

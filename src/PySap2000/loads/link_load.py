@@ -15,7 +15,8 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_rows, valid_name, valid_numbers
+from ._validation import boolean
 
 
 from dataclasses import dataclass, field
@@ -118,37 +119,15 @@ def get_link_load_deformation(
     Returns:
         List of LinkLoadDeformationData
     """
-    loads = []
-    try:
-        result = model.LinkObj.GetLoadDeformation(str(link_name), int(item_type))
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            link_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            dof1 = com_data(result, 3)
-            dof2 = com_data(result, 4)
-            dof3 = com_data(result, 5)
-            dof4 = com_data(result, 6)
-            dof5 = com_data(result, 7)
-            dof6 = com_data(result, 8)
-            u1 = com_data(result, 9)
-            u2 = com_data(result, 10)
-            u3 = com_data(result, 11)
-            r1 = com_data(result, 12)
-            r2 = com_data(result, 13)
-            r3 = com_data(result, 14)
-
-            for i in range(num_items):
-                loads.append(LinkLoadDeformationData(
-                    link_name=link_names[i] if link_names else str(link_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    dof=(dof1[i], dof2[i], dof3[i], dof4[i], dof5[i], dof6[i]),
-                    deformation=(u1[i], u2[i], u3[i], r1[i], r2[i], r3[i])
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/link_load.py")
-        pass
-    return loads
+    return required_rows(
+        "LinkObj.GetLoadDeformation",
+        str(link_name),
+        lambda: model.LinkObj.GetLoadDeformation(str(link_name), int(item_type)),
+        (valid_name, valid_name) + (boolean,) * 6 + (valid_numbers,) * 6,
+        lambda name, pattern, *values: LinkLoadDeformationData(
+            link_name=name, load_pattern=pattern, dof=values[:6], deformation=values[6:]
+        ),
+    )
 
 
 def delete_link_load_deformation(
@@ -225,31 +204,15 @@ def get_link_load_gravity(
     Returns:
         List of LinkLoadGravityData
     """
-    loads = []
-    try:
-        result = model.LinkObj.GetLoadGravity(str(link_name), int(item_type))
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            link_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            csys_list = com_data(result, 3)
-            x_list = com_data(result, 4)
-            y_list = com_data(result, 5)
-            z_list = com_data(result, 6)
-
-            for i in range(num_items):
-                loads.append(LinkLoadGravityData(
-                    link_name=link_names[i] if link_names else str(link_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    x=x_list[i] if x_list else 0.0,
-                    y=y_list[i] if y_list else 0.0,
-                    z=z_list[i] if z_list else 0.0,
-                    csys=csys_list[i] if csys_list else "Global"
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/link_load.py")
-        pass
-    return loads
+    return required_rows(
+        "LinkObj.GetLoadGravity",
+        str(link_name),
+        lambda: model.LinkObj.GetLoadGravity(str(link_name), int(item_type)),
+        (valid_name, valid_name, valid_name, valid_numbers, valid_numbers, valid_numbers),
+        lambda name, pattern, csys, x, y, z: LinkLoadGravityData(
+            link_name=name, load_pattern=pattern, csys=csys, x=x, y=y, z=z
+        ),
+    )
 
 
 def delete_link_load_gravity(
@@ -326,44 +289,19 @@ def get_link_load_target_force(
     Returns:
         List of LinkLoadTargetForceData
     """
-    loads = []
-    try:
-        result = model.LinkObj.GetLoadTargetForce(str(link_name), int(item_type))
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            link_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            dof1 = com_data(result, 3)
-            dof2 = com_data(result, 4)
-            dof3 = com_data(result, 5)
-            dof4 = com_data(result, 6)
-            dof5 = com_data(result, 7)
-            dof6 = com_data(result, 8)
-            p_vals = com_data(result, 9)
-            v2_vals = com_data(result, 10)
-            v3_vals = com_data(result, 11)
-            t_vals = com_data(result, 12)
-            m2_vals = com_data(result, 13)
-            m3_vals = com_data(result, 14)
-            t1_vals = com_data(result, 15)
-            t2_vals = com_data(result, 16)
-            t3_vals = com_data(result, 17)
-            t4_vals = com_data(result, 18)
-            t5_vals = com_data(result, 19)
-            t6_vals = com_data(result, 20)
-
-            for i in range(num_items):
-                loads.append(LinkLoadTargetForceData(
-                    link_name=link_names[i] if link_names else str(link_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    dof=(dof1[i], dof2[i], dof3[i], dof4[i], dof5[i], dof6[i]),
-                    force=(p_vals[i], v2_vals[i], v3_vals[i], t_vals[i], m2_vals[i], m3_vals[i]),
-                    relative_dist=(t1_vals[i], t2_vals[i], t3_vals[i], t4_vals[i], t5_vals[i], t6_vals[i])
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/link_load.py")
-        pass
-    return loads
+    return required_rows(
+        "LinkObj.GetLoadTargetForce",
+        str(link_name),
+        lambda: model.LinkObj.GetLoadTargetForce(str(link_name), int(item_type)),
+        (valid_name, valid_name) + (boolean,) * 6 + (valid_numbers,) * 12,
+        lambda name, pattern, *values: LinkLoadTargetForceData(
+            link_name=name,
+            load_pattern=pattern,
+            dof=values[:6],
+            force=values[6:12],
+            relative_dist=values[12:],
+        ),
+    )
 
 
 def delete_link_load_target_force(

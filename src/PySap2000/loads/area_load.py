@@ -22,7 +22,8 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, required_rows, valid_name, valid_numbers
+from ._validation import integer, text_value
 
 
 from dataclasses import dataclass
@@ -171,6 +172,8 @@ class AreaLoadWindPressure:
     load_pattern: str = ""
     wind_pressure_type: AreaWindPressureType = AreaWindPressureType.FROM_CP
     cp: float = 0.0
+    # 1: joints; 2: frames one-way; 3: frames two-way (native DistributionType).
+    distribution_type: int = 1
 
 
 # ==================== gravity load functions ====================
@@ -199,32 +202,15 @@ def get_area_load_gravity(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadGravity]:
     """Get area object gravity load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadGravity(
-            str(area_name), 0, [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            csys_list = com_data(result, 3)
-            x_list = com_data(result, 4)
-            y_list = com_data(result, 5)
-            z_list = com_data(result, 6)
-            for i in range(num_items):
-                loads.append(AreaLoadGravity(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    x=x_list[i] if x_list else 0.0,
-                    y=y_list[i] if y_list else 0.0,
-                    z=z_list[i] if z_list else 0.0,
-                    csys=csys_list[i] if csys_list else "Global"
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadGravity",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadGravity(str(area_name), 0, [], [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_name, valid_numbers, valid_numbers, valid_numbers),
+        lambda name, pattern, csys, x, y, z: AreaLoadGravity(
+            area_name=name, load_pattern=pattern, csys=csys, x=x, y=y, z=z
+        ),
+    )
 
 
 def delete_area_load_gravity(
@@ -263,30 +249,15 @@ def get_area_load_uniform(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadUniform]:
     """Get area object uniform load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadUniform(
-            str(area_name), 0, [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            csys_list = com_data(result, 3)
-            dir_list = com_data(result, 4)
-            value_list = com_data(result, 5)
-            for i in range(num_items):
-                loads.append(AreaLoadUniform(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    value=value_list[i] if value_list else 0.0,
-                    direction=AreaLoadDir(dir_list[i]) if dir_list else AreaLoadDir.GRAVITY,
-                    csys=csys_list[i] if csys_list else "Global"
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadUniform",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadUniform(str(area_name), 0, [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_name, integer, valid_numbers),
+        lambda name, pattern, csys, direction, value: AreaLoadUniform(
+            area_name=name, load_pattern=pattern, csys=csys, direction=AreaLoadDir(direction), value=value
+        ),
+    )
 
 
 def delete_area_load_uniform(
@@ -325,30 +296,15 @@ def get_area_load_surface_pressure(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadSurfacePressure]:
     """Get area object surface-pressure load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadSurfacePressure(
-            str(area_name), 0, [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            faces = com_data(result, 3)
-            values = com_data(result, 4)
-            patterns = com_data(result, 5)
-            for i in range(num_items):
-                loads.append(AreaLoadSurfacePressure(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    face=faces[i] if faces else -1,
-                    value=values[i] if values else 0.0,
-                    pattern_name=patterns[i] if patterns else ""
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadSurfacePressure",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadSurfacePressure(str(area_name), 0, [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, integer, valid_numbers, text_value),
+        lambda name, pattern, face, value, joint_pattern: AreaLoadSurfacePressure(
+            area_name=name, load_pattern=pattern, face=face, value=value, pattern_name=joint_pattern
+        ),
+    )
 
 
 def delete_area_load_surface_pressure(
@@ -387,30 +343,19 @@ def get_area_load_temperature(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadTemperature]:
     """Get area object temperature load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadTemperature(
-            str(area_name), 0, [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            load_types = com_data(result, 3)
-            values = com_data(result, 4)
-            patterns = com_data(result, 5)
-            for i in range(num_items):
-                loads.append(AreaLoadTemperature(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    load_type=AreaTempLoadType(load_types[i]) if load_types else AreaTempLoadType.TEMPERATURE,
-                    value=values[i] if values else 0.0,
-                    pattern_name=patterns[i] if patterns else ""
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadTemperature",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadTemperature(str(area_name), 0, [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, integer, valid_numbers, text_value),
+        lambda name, pattern, kind, value, joint_pattern: AreaLoadTemperature(
+            area_name=name,
+            load_pattern=pattern,
+            load_type=AreaTempLoadType(kind),
+            value=value,
+            pattern_name=joint_pattern,
+        ),
+    )
 
 
 def delete_area_load_temperature(
@@ -448,28 +393,15 @@ def get_area_load_pore_pressure(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadPorePressure]:
     """Get area object pore-pressure load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadPorePressure(
-            str(area_name), 0, [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            values = com_data(result, 3)
-            patterns = com_data(result, 4)
-            for i in range(num_items):
-                loads.append(AreaLoadPorePressure(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    value=values[i] if values else 0.0,
-                    pattern_name=patterns[i] if patterns else ""
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadPorePressure",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadPorePressure(str(area_name), 0, [], [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_numbers, text_value),
+        lambda name, pattern, value, joint_pattern: AreaLoadPorePressure(
+            area_name=name, load_pattern=pattern, value=value, pattern_name=joint_pattern
+        ),
+    )
 
 
 def delete_area_load_pore_pressure(
@@ -508,30 +440,19 @@ def get_area_load_strain(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadStrain]:
     """Get area object strain load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadStrain(
-            str(area_name), 0, [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            components = com_data(result, 3)
-            values = com_data(result, 4)
-            patterns = com_data(result, 5)
-            for i in range(num_items):
-                loads.append(AreaLoadStrain(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    component=AreaStrainComponent(components[i]) if components else AreaStrainComponent.STRAIN_11,
-                    value=values[i] if values else 0.0,
-                    pattern_name=patterns[i] if patterns else ""
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadStrain",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadStrain(str(area_name), 0, [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, integer, valid_numbers, text_value),
+        lambda name, pattern, component, value, joint_pattern: AreaLoadStrain(
+            area_name=name,
+            load_pattern=pattern,
+            component=AreaStrainComponent(component),
+            value=value,
+            pattern_name=joint_pattern,
+        ),
+    )
 
 
 def delete_area_load_strain(
@@ -569,26 +490,13 @@ def get_area_load_rotate(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadRotate]:
     """Get area object rotation load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadRotate(
-            str(area_name), 0, [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            values = com_data(result, 3)
-            for i in range(num_items):
-                loads.append(AreaLoadRotate(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    value=values[i] if values else 0.0
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadRotate",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadRotate(str(area_name), 0, [], [], [], int(item_type)),
+        (valid_name, valid_name, valid_numbers),
+        lambda name, pattern, value: AreaLoadRotate(area_name=name, load_pattern=pattern, value=value),
+    )
 
 
 def delete_area_load_rotate(
@@ -629,32 +537,22 @@ def get_area_load_uniform_to_frame(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadUniformToFrame]:
     """Get area object uniform load transferred to frame."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadUniformToFrame(
+    return required_rows(
+        "AreaObj.GetLoadUniformToFrame",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadUniformToFrame(
             str(area_name), 0, [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            csys_list = com_data(result, 3)
-            dir_list = com_data(result, 4)
-            value_list = com_data(result, 5)
-            dist_types = com_data(result, 6)
-            for i in range(num_items):
-                loads.append(AreaLoadUniformToFrame(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    value=value_list[i] if value_list else 0.0,
-                    direction=AreaLoadDir(dir_list[i]) if dir_list else AreaLoadDir.GRAVITY,
-                    dist_type=AreaDistType(dist_types[i]) if dist_types else AreaDistType.TWO_WAY,
-                    csys=csys_list[i] if csys_list else "Global"
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+        ),
+        (valid_name, valid_name, valid_name, integer, valid_numbers, integer),
+        lambda name, pattern, csys, direction, value, distribution: AreaLoadUniformToFrame(
+            area_name=name,
+            load_pattern=pattern,
+            csys=csys,
+            direction=AreaLoadDir(direction),
+            value=value,
+            dist_type=AreaDistType(distribution),
+        ),
+    )
 
 
 def delete_area_load_uniform_to_frame(
@@ -691,28 +589,19 @@ def get_area_load_wind_pressure(
     item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
 ) -> List[AreaLoadWindPressure]:
     """Get area object wind-pressure load."""
-    loads = []
-    try:
-        result = model.AreaObj.GetLoadWindPressure_1(
-            str(area_name), 0, [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            area_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            wind_types = com_data(result, 3)
-            cps = com_data(result, 4)
-            for i in range(num_items):
-                loads.append(AreaLoadWindPressure(
-                    area_name=area_names[i] if area_names else str(area_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    wind_pressure_type=AreaWindPressureType(wind_types[i]) if wind_types else AreaWindPressureType.FROM_CP,
-                    cp=cps[i] if cps else 0.0
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/area_load.py")
-        pass
-    return loads
+    return required_rows(
+        "AreaObj.GetLoadWindPressure_1",
+        str(area_name),
+        lambda: model.AreaObj.GetLoadWindPressure_1(str(area_name), 0, [], [], [], [], [], int(item_type)),
+        (valid_name, valid_name, integer, valid_numbers, integer),
+        lambda name, pattern, kind, cp, distribution: AreaLoadWindPressure(
+            area_name=name,
+            load_pattern=pattern,
+            wind_pressure_type=AreaWindPressureType(kind),
+            cp=cp,
+            distribution_type=distribution,
+        ),
+    )
 
 
 def delete_area_load_wind_pressure(

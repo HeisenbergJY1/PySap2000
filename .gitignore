@@ -34,6 +34,8 @@ env/
 Thumbs.db
 Desktop.ini
 .DS_Store
+.playwright-mcp/
+.pytest-tmp*/
 
 # Logs
 *.log
@@ -67,8 +69,12 @@ examples/*
 report_gui/
 
 
-# Scripts (publish tooling, not for release)
-scripts/
+# Keep local scripts private except the offline CI checks and review inventory.
+**/scripts/*
+!/.github/scripts/check_installed_wheel.py
+!/scripts/audit_reads.py
+!/scripts/benchmark_bulk.py
+!/scripts/read_audit.csv
 
 # License (entire module, not for release)
 license/

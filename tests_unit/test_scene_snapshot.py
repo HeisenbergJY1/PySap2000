@@ -76,7 +76,7 @@ class FakeModel:
         )
         self.PropFrame = SimpleNamespace(
             GetTypeOAPI=lambda name: self.read("section_type", name, (8, 0)),
-            GetRectangle=lambda name: self.read("section", name, ("", "Steel", .6 * self.scale, .3 * self.scale, 0)),
+            GetRectangle=lambda name: self.read("section", name, ("", "Steel", .6 * self.scale, .3 * self.scale, 0, "", "", 0)),
         )
         self.PropCable = SimpleNamespace(
             GetProp=lambda name: self.read("cable_section", name, ("CableSteel", math.pi * (.02 * self.scale) ** 2 / 4, -1, "", "", 0)),
@@ -265,7 +265,7 @@ def test_explicit_geometry_names_stay_supported(model):
 def test_geometry_refreshes_sections_on_each_call(model):
     extractor = ModelExtractor(model)
     first = extractor.extract_all_elements_batch()
-    model.PropFrame.GetRectangle = lambda name: model.read("section", name, ("", "Steel", .8 * model.scale, .3 * model.scale, 0))
+    model.PropFrame.GetRectangle = lambda name: model.read("section", name, ("", "Steel", .8 * model.scale, .3 * model.scale, 0, "", "", 0))
     second = extractor.extract_all_elements_batch()
     assert first.elements[0].section_params["height"] == .6
     assert second.elements[0].section_params["height"] == .8
@@ -369,8 +369,8 @@ def test_partial_sd_profile_reports_skipped_shape(model):
     model.PropFrame.GetTypeOAPI = lambda name: (13, 0)
     model.PropFrame.GetSDSection = lambda *args: ("Steel", 2, ["outer", "lost"], [102, 201], 0, 0, "", "", 0)
     model.PropFrame.SDShape = SimpleNamespace(
-        GetSolidCircle=lambda *args: ("", "Steel", 0, 0, 0, 0, 1.0 * model.scale, 0),
-        GetPolygon=lambda *args: ("", "", 3, [0, 1, 0], [0, 0, 1], 0, 0, "", 8),
+        GetSolidCircle=lambda *args: ("Steel", "", 0, 0, 0, 1.0 * model.scale, False, 0, 0., 0., "", "", 0),
+        GetPolygon=lambda *args: ("", "", 3, [0, 1, 0], [0, 0, 1], [0.] * 3, 0, False, "", 8),
     )
     scene = extract_scene(model)
     assert scene.frames[0].section_type == "SD"
@@ -694,3 +694,56 @@ def test_area_only_scene_extraction_does_not_read_frame_properties(model):
 def test_selective_scene_rejects_unknown_object_kinds_before_model_access():
     with pytest.raises(ValueError, match="kind"):
         extract_scene(object(), kinds={"typo"})
+
+
+@pytest.mark.parametrize("count", [6, 8, 10])
+def test_scene_preserves_all_area_vertices_across_ordered_continuation_rows(model, count):
+    # SAP2000 exports at most four joint columns per row, even for n-gons.
+    vertices = [str(i) for i in range(1, count + 1)]
+    for i in range(4, count + 1):
+        model.rows["Joint Coordinates"].append({"Joint": str(i), "XorR": i, "Y": 2, "Z": 0})
+    chunks = []
+    for index in range(0, count, 4):
+        row = {"Area": "a1", "NumJoints": str(count) if index == 0 else "", "Order": str(index // 4 + 1)}
+        row.update({"Joint" + str(j + 1): value for j, value in enumerate(vertices[index:index + 4])})
+        chunks.append(row)
+    # Row order is explicit; sorting the exported table must not alter topology.
+    model.rows["Connectivity - Area"] = list(reversed(chunks))
+    scene = extract_scene(model)
+    assert scene.metadata.complete, scene.metadata.issues
+    assert len(scene.areas) == 1
+    assert scene.areas[0].points == tuple(vertices)
+    assert model.calls["table", "Connectivity - Area"] == 1
+
+
+@pytest.mark.parametrize("rows", [
+    [{"Area": "bad", "Joint1": "1", "Joint2": "2", "Joint3": "3"}] * 2,
+    [{"Area": "bad", "NumJoints": "6", "Order": "1", "Joint1": "1", "Joint2": "2", "Joint3": "3", "Joint4": "1"}],
+    [{"Area": "bad", "NumJoints": "6", "Order": "1", "Joint1": "1", "Joint2": "2", "Joint3": "3", "Joint4": "1"},
+     {"Area": "bad", "NumJoints": "", "Order": "3", "Joint1": "2", "Joint2": "3"}],
+    [{"Area": "bad", "NumJoints": "6", "Order": "1", "Joint1": "1", "Joint2": "2", "Joint3": "3", "Joint4": "1"},
+     {"Area": "bad", "NumJoints": "6", "Order": "2", "Joint1": "2", "Joint2": "3"}],
+    [{"Area": "bad", "NumJoints": "3", "Order": "2", "Joint1": "1", "Joint2": "2", "Joint3": "3"}],
+    [{"Area": "bad", "NumJoints": "invalid", "Order": "1", "Joint1": "1", "Joint2": "2", "Joint3": "3"}],
+])
+def test_invalid_area_chunks_are_rejected_without_truncating_or_dropping_other_areas(model, rows):
+    from PySap2000.geometry._snapshot import ModelSnapshot
+    model.rows["Connectivity - Area"] = rows + [{"Area": "good", "Joint1": "1", "Joint2": "2", "Joint3": "3"}]
+    with ModelSnapshot(model) as snapshot:
+        assert snapshot.connectivity("area") == {"good": ("1", "2", "3")}
+        assert any(issue.kind == "area" and issue.name == "bad" and issue.skipped for issue in snapshot.issues)
+
+
+def test_explicit_unassigned_area_property_is_preserved_as_valid_reference(model):
+    model.rows["Area Section Assignments"][0]["Section"] = "None"
+    scene = extract_scene(model)
+    assert scene.metadata.complete, scene.metadata.issues
+    assert scene.areas[0].section_name == "None"
+
+
+@pytest.mark.parametrize("kind, field", [("Area", "Section"), ("Frame", "AnalSect"), ("Cable", "CableSect")])
+def test_missing_section_rows_are_still_reported(model, kind, field):
+    model.rows[kind + " Section Assignments"] = []
+    scene = extract_scene(model)
+    assert not scene.metadata.complete
+    assert any(issue.kind == kind.lower() and issue.reason == "missing section assignment" for issue in scene.metadata.issues)

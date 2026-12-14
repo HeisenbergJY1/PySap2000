@@ -11,7 +11,8 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_fields, valid_numbers
+from PySap2000.contracts import model_operation
 
 
 from typing import Tuple, Optional
@@ -122,10 +123,11 @@ def set_frame_release_custom(
     ), context="FrameObj.SetReleases")
 
 
+@model_operation(read_only=True)
 def get_frame_release(
     model,
     frame_name: str
-) -> Optional[FrameReleaseData]:
+) -> FrameReleaseData:
     """
     Return the end-release state of a frame.
     
@@ -134,7 +136,7 @@ def get_frame_release(
         frame_name: Frame name
     
     Returns:
-        `FrameReleaseData`, or `None` on failure
+        `FrameReleaseData`; invalid reads raise `COMError`
     
     Example:
         release = get_frame_release(model, "1")
@@ -142,22 +144,14 @@ def get_frame_release(
             print(f"I-end releases: {release.release_i}")
             print(f"J-end releases: {release.release_j}")
     """
-    try:
-        result = model.FrameObj.GetReleases(str(frame_name))
-        ri = com_data(result, 0)
-        rj = com_data(result, 1)
-        if ri is not None:
-            return FrameReleaseData(
-                frame_name=str(frame_name),
-                release_i=tuple(ri) if ri else (False,) * 6,
-                release_j=tuple(rj) if rj else (False,) * 6,
-                start_value=tuple(com_data(result, 2, [0.0]*6)),
-                end_value=tuple(com_data(result, 3, [0.0]*6))
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/release.py")
-        pass
-    return None
+    name = str(frame_name)
+    ri, rj, start, end = required_fields(
+        "FrameObj.GetReleases", name, lambda: model.FrameObj.GetReleases(name), 4,
+        validate=lambda *arrays: all(isinstance(a, (tuple, list)) and len(a) == 6 for a in arrays)
+        and all(type(value) is bool for flags in arrays[:2] for value in flags)
+        and all(valid_numbers(*values) for values in arrays[2:]),
+    )
+    return FrameReleaseData(name, tuple(ri), tuple(rj), tuple(start), tuple(end))
 
 
 def get_frame_release_type(
@@ -180,10 +174,9 @@ def get_frame_release_type(
             print("This frame is hinged at both ends")
     """
     release = get_frame_release(model, frame_name)
-    if release:
-        for rtype, (expected_i, expected_j) in RELEASE_PRESETS.items():
-            if release.release_i == expected_i and release.release_j == expected_j:
-                return rtype
+    for rtype, (expected_i, expected_j) in RELEASE_PRESETS.items():
+        if release.release_i == expected_i and release.release_j == expected_j:
+            return rtype
     return None
 
 
@@ -207,9 +200,5 @@ def is_frame_hinged(
             print("The I-end is hinged")
     """
     release = get_frame_release(model, frame_name)
-    if release:
-        # A hinge is inferred when both R2 and R3 are released.
-        i_hinged = release.release_i[4] and release.release_i[5]
-        j_hinged = release.release_j[4] and release.release_j[5]
-        return (i_hinged, j_hinged)
-    return (False, False)
+    # A hinge is inferred when both R2 and R3 are released.
+    return all(release.release_i[4:]), all(release.release_j[4:])

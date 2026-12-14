@@ -7,9 +7,18 @@ Python wrapper for the SAP2000 `DesignSteel` API.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import (
+    boolean,
+    com_data,
+    com_ret,
+    native_read,
+    required_names,
+    required_scalar,
+    required_values,
+    text,
+)
 
-from typing import Callable, List, Optional, Union
+from typing import Callable, List, Union
 
 from .enums import SteelDesignCode, RatioType, ItemType, STEEL_CODE_NAMES, STEEL_CODE_FROM_NAME
 from .data_classes import SteelSummaryResult, VerifyPassedResult
@@ -25,8 +34,8 @@ def get_steel_code(model) -> str:
     Returns:
         Code name string
     """
-    result = model.DesignSteel.GetCode("")
-    return com_data(result, 0, "")
+    return required_values("DesignSteel.GetCode", "design",
+                           lambda: model.DesignSteel.GetCode(''), text)[0]
 
 
 def set_steel_code(model, code: Union[SteelDesignCode, str]) -> int:
@@ -108,8 +117,10 @@ def get_steel_results_available(model) -> bool:
     Returns:
         `True` if results are available
     """
-    result = model.DesignSteel.GetResultsAvailable()
-    return bool(com_data(result, 0, result))
+    return required_scalar(
+        "DesignSteel.GetResultsAvailable", "DesignSteel",
+        lambda: model.DesignSteel.GetResultsAvailable(), validate=lambda value: type(value) is bool,
+    )
 
 
 def get_steel_summary_results(
@@ -127,28 +138,23 @@ def get_steel_summary_results(
     Returns:
         List of design results
     """
-    result = model.DesignSteel.GetSummaryResults(
+    result = native_read("DesignSteel.GetSummaryResults", name, lambda: model.DesignSteel.GetSummaryResults(
         name, 0, [], [], [], [], [], [], [], int(item_type)
-    )
+    ))
     
     results = []
     num_items = design_result_count(result, context="DesignSteel.GetSummaryResults", columns=7, numeric_columns=(2, 3, 4))
     if num_items and num_items > 0:
-        frame_names = com_data(result, 1) or []
-        ratios = com_data(result, 2) or []
-        ratio_types = com_data(result, 3) or []
-        locations = com_data(result, 4) or []
-        combo_names = com_data(result, 5) or []
-        error_summaries = com_data(result, 6) or []
-        warning_summaries = com_data(result, 7) or []
+        frame_names = com_data(result, 1)
+        ratios = com_data(result, 2)
+        ratio_types = com_data(result, 3)
+        locations = com_data(result, 4)
+        combo_names = com_data(result, 5)
+        error_summaries = com_data(result, 6)
+        warning_summaries = com_data(result, 7)
         
         for i in range(num_items):
-            # Coerce `ratio_type`; default to NONE if unknown
-            try:
-                ratio_type_val = ratio_types[i]
-                ratio_type = RatioType(ratio_type_val)
-            except ValueError:
-                ratio_type = RatioType.NONE
+            ratio_type = RatioType(ratio_types[i])
             
             results.append(SteelSummaryResult(
                 frame_name=frame_names[i],
@@ -172,11 +178,7 @@ def get_steel_design_group(model) -> List[str]:
     Returns:
         List of group names
     """
-    result = model.DesignSteel.GetGroup(0, [])
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    return required_names("DesignSteel.GetGroup", "design", lambda: model.DesignSteel.GetGroup(0, []))
 
 
 def set_steel_design_group(model, name: str, selected: bool = True) -> int:
@@ -205,8 +207,8 @@ def get_steel_design_section(model, name: str) -> str:
     Returns:
         Design section name
     """
-    result = model.DesignSteel.GetDesignSection(name, "")
-    return com_data(result, 0, "")
+    return required_values("DesignSteel.GetDesignSection", name,
+                           lambda: model.DesignSteel.GetDesignSection(name, ''), text)[0]
 
 
 def set_steel_design_section(
@@ -242,11 +244,7 @@ def get_steel_combo_strength(model) -> List[str]:
     Returns:
         List of load combination names
     """
-    result = model.DesignSteel.GetComboStrength(0, [])
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    return required_names("DesignSteel.GetComboStrength", "design", lambda: model.DesignSteel.GetComboStrength(0, []))
 
 
 def set_steel_combo_strength(model, name: str, selected: bool = True) -> int:
@@ -274,11 +272,7 @@ def get_steel_combo_deflection(model) -> List[str]:
     Returns:
         List of load combination names
     """
-    result = model.DesignSteel.GetComboDeflection(0, [])
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    return required_names("DesignSteel.GetComboDeflection", "design", lambda: model.DesignSteel.GetComboDeflection(0, []))
 
 
 def set_steel_combo_deflection(model, name: str, selected: bool = True) -> int:
@@ -306,8 +300,8 @@ def get_steel_combo_auto_generate(model) -> bool:
     Returns:
         `True` if auto-generated
     """
-    result = model.DesignSteel.GetComboAutoGenerate(False)
-    return bool(com_data(result, 0, False))
+    return required_values("DesignSteel.GetComboAutoGenerate", "design",
+                           lambda: model.DesignSteel.GetComboAutoGenerate(False), boolean)[0]
 
 
 def set_steel_combo_auto_generate(model, auto_generate: bool = True) -> int:
@@ -366,22 +360,8 @@ def verify_steel_passed(model) -> VerifyPassedResult:
     Returns:
         Verification result
     """
-    result = model.DesignSteel.VerifyPassed(0, 0, 0, [])
-    
-    total_count = com_data(result, 0, 0)
-    failed_count = com_data(result, 1, 0)
-    unchecked_count = com_data(result, 2, 0)
-    names = com_data(result, 3) or []
-    
-    if total_count is not None:
-        return VerifyPassedResult(
-            total_count=total_count,
-            failed_count=failed_count,
-            unchecked_count=unchecked_count,
-            frame_names=list(names) if names else [],
-        )
-    
-    return VerifyPassedResult(0, 0, 0, [])
+    from ._validation import verify_passed
+    return verify_passed("DesignSteel.VerifyPassed", lambda: model.DesignSteel.VerifyPassed(0, 0, 0, []))
 
 
 def verify_steel_sections(model) -> List[str]:
@@ -395,9 +375,4 @@ def verify_steel_sections(model) -> List[str]:
     Returns:
         Frame names with mismatched sections
     """
-    result = model.DesignSteel.VerifySections(0, [])
-    
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    return required_names("DesignSteel.VerifySections", "design", lambda: model.DesignSteel.VerifySections(0, []))

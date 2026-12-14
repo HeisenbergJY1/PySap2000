@@ -129,6 +129,10 @@ with Application() as app:
     Units.set_present_units(model, UnitSystem.KN_M_C)
     # work with model
 
+# Attach to a specific running SAP2000 process (optional).
+# with Application(process_id=1234) as app:
+#     model = app.model
+
 # Start a new instance using automatic executable discovery.
 with Application(attach_to_instance=False) as app:
     model = app.model
@@ -148,20 +152,44 @@ app.create_object(Point(no=2, x=10, y=0, z=0))
 app.create_object(Frame(no=1, start_point=1, end_point=2, section="W14X30"))
 ```
 
+### Host and Agent Contracts
+
+- Use `get_basic(model, name)` on Point, Frame, Area, Cable, Link or FrameSection
+  for a core read without extra length/mass calculations. Only expose loaded
+  fields. `get_operation_contract(callable)` from `PySap2000` describes model
+  effects and possible calculations; `None` is unclassified, not permission.
+- Required name lists, basic reads, point/frame bulk reads and quantity inputs
+  fail on nonzero or malformed COM responses even outside strict mode. Preserve
+  `COMError.details`; never replace a failed read with zero or an empty list.
+  Request `DatabaseTables.get_table_for_display(..., required=True)` for required data.
+- `app.create_object_result(obj)` performs a write. Forward `to_dict()` and use
+  `status` and `actual_name`, not the requested name or a bare integer. A verified
+  skip is not a write. Custom `_create` hooks must use `CreateSkip.ALREADY_EXISTS`;
+  a plain -1 is a failure. `create_object` retains its legacy integer API.
+- Batches are not transactions. On exceptions inspect `exc.creation_result` and
+  `exc.batch_result` when present; check completed steps and partial success and
+  reconcile against the model before retrying.
+
 ### Efficient Frame Operations
 
 - `Frame.get_basic(model, name)` reads endpoints and section in two COM calls.
   `Frame.get_by_name(model, name, *, include_details=True, calculate_weight=True)`
   keeps full reads by default; either flag can disable its corresponding work.
 - `FrameSection.get_by_name(model, name, calculate_weight=False)` from
-  `PySap2000.section` skips unit-weight calculation; the default remains `True`.
+  `PySap2000.section` skips kg/m calculation; the default remains `True`.
+  `Frame.get_all(model, include_length=False)` avoids the joint table and length
+  calculation. `FrameSection.get_all(model, calculate_weight=False)` skips mass.
+- Do not switch units for mass. Section, frame, steel and cable quantities use
+  the current display units and `UnitConversion` in Python (all 16 systems).
+  Keep units fixed during a read. Section area stays in display units; computed
+  section mass is kg/m. Uncalculated mass is `None`, not `0.0`. Nonprismatic
+  sections have no uniform kg/m and are rejected by frame mass calculations.
 - `Frame.calculate_weights_batch(model, frames=None)` returns masses in kg keyed
   by frame name, using the validated statistics data path. `None` means all
   frames and `[]` returns `{}`. Supplied `.weight` fields update only after every
-  read and unit restoration succeeds; required-data failures raise contextual
-  errors. Full frame reads and batch weights preserve support for GENERAL and
-  SD (Section Designer) sections. Basic reads leave weight at its default
-  until explicitly calculated.
+  required read and calculation succeeds; failures raise contextual errors.
+  Full frame reads and batch weights preserve support for GENERAL and
+  SD (Section Designer) sections.
   Batch weights inherit native connectivity `Length` export precision:
   SAP2000 26.3 exports `sqrt(2)` as `1.41421` in N-m-C. The library adds
   no rounding; direct `Frame._calculate_length()` uses endpoint coordinate
@@ -181,7 +209,11 @@ rows stay fresh even inside a scope, and missing keys remain retryable.
 Library native-write hooks invalidate active table metadata. After direct
 `app.model` writes inside a scope, call
 `DatabaseTables.clear_table_cache(app.model)` before reading tables again;
-this invalidates active scopes as well.
+this invalidates active scopes as well. SAP2000 display-table reads clear the
+current object selection, so an outer read scope snapshots and restores the
+exact typed selection once. A standalone `get_table_for_display()` call gets a
+short scope automatically. If a selected object type cannot be restored through
+the native API, the table call fails before changing selection.
 
 For row consumers, use `TableData.iter_rows(columns=None)` for tuples or
 `iter_dicts(columns=None)` for lazy dictionaries. Projections preserve the

@@ -16,22 +16,17 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import com_ret
+from ._outputs import divided_names, merged_name
 
 from typing import List, Tuple
 
 
 def divide_frame_at_distance(model, name: str, dist: float, i_end: bool = True) -> Tuple[str, str]:
     """Divide a frame and return the two names in the native output array."""
-    invalidate_table_metadata(model)
-    invalidate_creation_names(model)
-    result = model.EditFrame.DivideAtDistance(name, dist, i_end, [])
-    if com_ret(result, context="EditFrame.DivideAtDistance"):
-        return "", ""
-    names = com_data(result, 0, [])
-    if len(names) != 2:
-        raise ValueError("DivideAtDistance did not return two frame names")
-    return tuple(names)
+    first, second = divided_names(model, "EditFrame.DivideAtDistance", name,
+                                  lambda: model.EditFrame.DivideAtDistance(name, dist, i_end, []), size=2)
+    return first, second
 
 
 def divide_frame_at_intersections(model, name: str) -> List[str]:
@@ -45,14 +40,8 @@ def divide_frame_at_intersections(model, name: str) -> List[str]:
     Returns:
         List of resulting frame object names
     """
-    invalidate_table_metadata(model)
-    invalidate_creation_names(model)
-    result = model.EditFrame.DivideAtIntersections(name, 0, [])
-    num = com_data(result, 0, 0)
-    names = com_data(result, 1, None)
-    if num > 0 and names:
-        return list(names)
-    return []
+    return divided_names(model, "EditFrame.DivideAtIntersections", name,
+                         lambda: model.EditFrame.DivideAtIntersections(name, 0, []))
 
 
 def divide_frame_by_ratio(
@@ -73,13 +62,11 @@ def divide_frame_by_ratio(
     Returns:
         List of resulting frame object names
     """
-    invalidate_table_metadata(model)
-    invalidate_creation_names(model)
-    result = model.EditFrame.DivideByRatio(name, num_segments, ratio, [])
-    names = com_data(result, 0, None)
-    if names and len(names) > 0:
-        return list(names)
-    return []
+    if type(num_segments) is not int or num_segments < 2:
+        raise ValueError("num_segments must be an integer of at least two")
+    return divided_names(model, "EditFrame.DivideByRatio", name,
+                         lambda: model.EditFrame.DivideByRatio(name, num_segments, ratio, []),
+                         size=num_segments)
 
 
 def extend_frame(
@@ -117,11 +104,8 @@ def join_frame(model, name1: str, name2: str) -> str:
     Returns:
         Resulting frame name after join
     """
-    invalidate_table_metadata(model)
-    invalidate_creation_names(model)
-    result = com_ret(model.EditFrame.Join(name1, name2), context="EditFrame.Join")
-    name = com_data(result, 0, "")
-    return name if name else ""
+    return merged_name(model, "FrameObj", "EditFrame.Join", [name1, name2],
+                       lambda: model.EditFrame.Join(name1, name2))
 
 
 def trim_frame(

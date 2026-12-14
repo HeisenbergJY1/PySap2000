@@ -64,7 +64,7 @@ def test_real_arrays_parse_without_sap2000(key, module, function, native, name):
         assert rows[0].period * rows[0].frequency == pytest.approx(1)
 
 
-def test_actual_no_selected_results_return_empty_data():
+def test_actual_no_selected_results_preserve_nonzero_code():
     from PySap2000.results import get_joint_displ
 
     model = SimpleNamespace(
@@ -73,4 +73,7 @@ def test_actual_no_selected_results_return_empty_data():
         ),
         GetPresentUnits=lambda: 6,
     )
-    assert get_joint_displ(model, "TIP") == []
+    from PySap2000.exceptions import COMError
+    with pytest.raises(COMError) as error:
+        get_joint_displ(model, "TIP")
+    assert error.value.details["native_return_code"] == 1

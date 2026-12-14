@@ -9,15 +9,12 @@ from PySap2000.com_helper import com_data
 from PySap2000.exceptions import COMError
 
 
-def test_failed_response_has_no_readable_payload(monkeypatch):
-    monkeypatch.setattr(config, "strict_mode", False)
-    assert com_data((1, ["stale"], 9), 1, []) == []
-
-
-def test_failed_response_raises_before_extracting_payload(monkeypatch):
-    monkeypatch.setattr(config, "strict_mode", True)
-    with pytest.raises(COMError):
-        com_data((1, ["stale"], 9), 1)
+@pytest.mark.parametrize("strict", [False, True])
+def test_failed_response_never_has_readable_payload(monkeypatch, strict):
+    monkeypatch.setattr(config, "strict_mode", strict)
+    with pytest.raises(COMError) as error:
+        com_data((1, ["stale"], 9), 1, [])
+    assert error.value.details["native_return_code"] == 9
 
 
 @pytest.mark.parametrize("module,function,branch,method,response", [

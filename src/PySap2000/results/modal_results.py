@@ -18,7 +18,7 @@ from .data_classes import (
     ModalPeriodResult, ModeShapeResult, ModalMassRatioResult,
     ModalLoadParticipationRatioResult, ModalParticipationFactorResult,
 )
-from PySap2000.com_helper import com_data
+from PySap2000.com_helper import com_data, native_read
 
 
 def get_modal_period(model) -> List[ModalPeriodResult]:
@@ -43,13 +43,16 @@ def get_modal_period(model) -> List[ModalPeriodResult]:
         for r in results:
             print(f"Mode {int(r.step_num)}: T={r.period:.3f}s, f={r.frequency:.3f}Hz")
     """
-    result = model.Results.ModalPeriod(
+    result = native_read("Results.ModalPeriod", "results", lambda: model.Results.ModalPeriod(
         0, [], [], [],
         [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.ModalPeriod", array_indices=(1, 2, 3, 4, 5, 6, 7))
+    num = result_count(
+        result, context="Results.ModalPeriod", array_indices=range(1, 8),
+        string_indices=(1, 2), step_type_index=2,
+    )
     
     if num > 0:
         load_case = com_data(result, 1)
@@ -62,13 +65,13 @@ def get_modal_period(model) -> List[ModalPeriodResult]:
         
         return [
             ModalPeriodResult(
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                period=period[i] if period else 0.0,
-                frequency=frequency[i] if frequency else 0.0,
-                circ_freq=circ_freq[i] if circ_freq else 0.0,
-                eigenvalue=eigenvalue[i] if eigenvalue else 0.0,
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                period=period[i],
+                frequency=frequency[i],
+                circ_freq=circ_freq[i],
+                eigenvalue=eigenvalue[i],
             )
             for i in range(num)
         ]
@@ -100,14 +103,17 @@ def get_mode_shape(
         # Get mode shapes for all points
         results = get_mode_shape(model, "ALL", ItemTypeElm.GROUP_ELM)
     """
-    result = model.Results.ModeShape(
+    result = native_read("Results.ModeShape", name, lambda: model.Results.ModeShape(
         name, int(item_type),
         0, [], [], [], [], [],
         [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.ModeShape", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11))
+    num = result_count(
+        result, context="Results.ModeShape", array_indices=range(1, 12),
+        string_indices=(1, 2, 3, 4), step_type_index=4,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -124,17 +130,17 @@ def get_mode_shape(
         
         return [
             ModeShapeResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                u1=u1[i] if u1 else 0.0,
-                u2=u2[i] if u2 else 0.0,
-                u3=u3[i] if u3 else 0.0,
-                r1=r1[i] if r1 else 0.0,
-                r2=r2[i] if r2 else 0.0,
-                r3=r3[i] if r3 else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                u1=u1[i],
+                u2=u2[i],
+                u3=u3[i],
+                r1=r1[i],
+                r2=r2[i],
+                r3=r3[i],
             )
             for i in range(num)
         ]
@@ -160,15 +166,18 @@ def get_modal_participating_mass_ratios(model) -> List[ModalMassRatioResult]:
                   f"Ux={r.ux:.2%}, Uy={r.uy:.2%}, Uz={r.uz:.2%}, "
                   f"SumUx={r.sum_ux:.2%}")
     """
-    result = model.Results.ModalParticipatingMassRatios(
+    result = native_read("Results.ModalParticipatingMassRatios", "results", lambda: model.Results.ModalParticipatingMassRatios(
         0, [], [], [],
         [],
         [], [], [], [], [], [],
         [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.ModalParticipatingMassRatios", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+    num = result_count(
+        result, context="Results.ModalParticipatingMassRatios", array_indices=range(1, 17),
+        string_indices=(1, 2), step_type_index=2,
+    )
     
     if num > 0:
         load_case = com_data(result, 1)
@@ -190,22 +199,22 @@ def get_modal_participating_mass_ratios(model) -> List[ModalMassRatioResult]:
         
         return [
             ModalMassRatioResult(
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                period=period[i] if period else 0.0,
-                ux=ux[i] if ux else 0.0,
-                uy=uy[i] if uy else 0.0,
-                uz=uz[i] if uz else 0.0,
-                sum_ux=sum_ux[i] if sum_ux else 0.0,
-                sum_uy=sum_uy[i] if sum_uy else 0.0,
-                sum_uz=sum_uz[i] if sum_uz else 0.0,
-                rx=rx[i] if rx else 0.0,
-                ry=ry[i] if ry else 0.0,
-                rz=rz[i] if rz else 0.0,
-                sum_rx=sum_rx[i] if sum_rx else 0.0,
-                sum_ry=sum_ry[i] if sum_ry else 0.0,
-                sum_rz=sum_rz[i] if sum_rz else 0.0,
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                period=period[i],
+                ux=ux[i],
+                uy=uy[i],
+                uz=uz[i],
+                sum_ux=sum_ux[i],
+                sum_uy=sum_uy[i],
+                sum_uz=sum_uz[i],
+                rx=rx[i],
+                ry=ry[i],
+                rz=rz[i],
+                sum_rx=sum_rx[i],
+                sum_ry=sum_ry[i],
+                sum_rz=sum_rz[i],
             )
             for i in range(num)
         ]
@@ -224,12 +233,15 @@ def get_modal_load_participation_ratios(model) -> List[ModalLoadParticipationRat
     Returns:
         List of `ModalLoadParticipationRatioResult`.
     """
-    result = model.Results.ModalLoadParticipationRatios(
+    result = native_read("Results.ModalLoadParticipationRatios", "results", lambda: model.Results.ModalLoadParticipationRatios(
         0, [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.ModalLoadParticipationRatios", array_indices=(1, 2, 3, 4, 5))
+    num = result_count(
+        result, context="Results.ModalLoadParticipationRatios", array_indices=range(1, 6),
+        string_indices=(1, 2, 3),
+    )
     
     if num > 0:
         load_case = com_data(result, 1)
@@ -240,11 +252,11 @@ def get_modal_load_participation_ratios(model) -> List[ModalLoadParticipationRat
         
         return [
             ModalLoadParticipationRatioResult(
-                load_case=load_case[i] if load_case else "",
-                item_type=item_type[i] if item_type else "",
-                item=item[i] if item else "",
-                stat=stat[i] if stat else 0.0,
-                dyn=dyn[i] if dyn else 0.0,
+                load_case=load_case[i],
+                item_type=item_type[i],
+                item=item[i],
+                stat=stat[i],
+                dyn=dyn[i],
             )
             for i in range(num)
         ]
@@ -263,15 +275,18 @@ def get_modal_participation_factors(model) -> List[ModalParticipationFactorResul
     Returns:
         List of `ModalParticipationFactorResult`.
     """
-    result = model.Results.ModalParticipationFactors(
+    result = native_read("Results.ModalParticipationFactors", "results", lambda: model.Results.ModalParticipationFactors(
         0, [], [], [],
         [],
         [], [], [], [], [], [],
         [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.ModalParticipationFactors", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+    num = result_count(
+        result, context="Results.ModalParticipationFactors", array_indices=range(1, 13),
+        string_indices=(1, 2), step_type_index=2,
+    )
     
     if num > 0:
         load_case = com_data(result, 1)
@@ -289,18 +304,18 @@ def get_modal_participation_factors(model) -> List[ModalParticipationFactorResul
         
         return [
             ModalParticipationFactorResult(
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                period=period[i] if period else 0.0,
-                ux=ux[i] if ux else 0.0,
-                uy=uy[i] if uy else 0.0,
-                uz=uz[i] if uz else 0.0,
-                rx=rx[i] if rx else 0.0,
-                ry=ry[i] if ry else 0.0,
-                rz=rz[i] if rz else 0.0,
-                modal_mass=modal_mass[i] if modal_mass else 0.0,
-                modal_stiff=modal_stiff[i] if modal_stiff else 0.0,
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                period=period[i],
+                ux=ux[i],
+                uy=uy[i],
+                uz=uz[i],
+                rx=rx[i],
+                ry=ry[i],
+                rz=rz[i],
+                modal_mass=modal_mass[i],
+                modal_stiff=modal_stiff[i],
             )
             for i in range(num)
         ]

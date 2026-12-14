@@ -25,7 +25,7 @@ Usage:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import boolean, com_ret, required_values, valid_numbers, vector
 
 from dataclasses import dataclass
 from typing import Tuple, List
@@ -121,11 +121,9 @@ class ModelSettings:
         Returns:
             `DOFState` instance.
         """
-        result = model.Analyze.GetActiveDOF([False]*6)
-        dof = com_data(result, 0, None)
-        if dof and len(dof) >= 6:
-            return DOFState.from_tuple(tuple(dof))
-        return DOFState()
+        flags, = required_values("Analyze.GetActiveDOF", "model", lambda: model.Analyze.GetActiveDOF([False] * 6),
+                                 vector(6, boolean))
+        return DOFState.from_tuple(tuple(flags))
     
     @staticmethod
     def set_active_dof(
@@ -186,11 +184,7 @@ class ModelSettings:
         Returns:
             Merge tolerance [L].
         """
-        result = model.GetMergeTol(0.0)
-        val = com_data(result, 0, None)
-        if val is not None:
-            return val
-        return result if isinstance(result, float) else 0.0
+        return required_values("SapModel.GetMergeTol", "model", lambda: model.GetMergeTol(0.0), valid_numbers)[0]
     
     @staticmethod
     def set_merge_tolerance(model, tolerance: float) -> int:

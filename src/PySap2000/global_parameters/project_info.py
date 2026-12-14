@@ -23,7 +23,17 @@ from PySap2000._mutation import invalidate_table_metadata
 
 from dataclasses import dataclass, field
 from typing import Dict, Optional, List
-from PySap2000.com_helper import com_ret, com_data
+from PySap2000.com_helper import com_ret, required_fields, required_values, text, valid_columns, valid_name
+
+
+def read_project_items(model):
+    def validate(count, keys, values):
+        return (valid_columns(count, keys, values) and len(set(keys or ())) == count
+                and all(map(valid_name, keys or ())) and all(map(text, values or ())))
+    _, keys, values = required_fields(
+        "SapModel.GetProjectInfo", "project", lambda: model.GetProjectInfo(0, [], []), 3, validate=validate,
+    )
+    return dict(zip(keys or (), values or ()))
 
 
 # Standard SAP2000 project info field names
@@ -93,55 +103,12 @@ class ProjectInfo:
             Populated `ProjectInfo` instance.
         """
         info = cls()
-        result = model.GetProjectInfo(0, [], [])
-        num_items = com_data(result, 0, 0)
-        items = com_data(result, 1, None)
-        data = com_data(result, 2, None)
-        
-        if num_items > 0 and items and data:
-            for i in range(num_items):
-                item_name = items[i]
-                item_data = data[i]
-                
-                # Map to attributes
-                if item_name == "Company Name":
-                    info.company_name = item_data
-                elif item_name == "Client Name":
-                    info.client_name = item_data
-                elif item_name == "Project Name":
-                    info.project_name = item_data
-                elif item_name == "Project Number":
-                    info.project_number = item_data
-                elif item_name == "Model Name":
-                    info.model_name = item_data
-                elif item_name == "Model Description":
-                    info.model_description = item_data
-                elif item_name == "Revision Number":
-                    info.revision_number = item_data
-                elif item_name == "Frame Type":
-                    info.frame_type = item_data
-                elif item_name == "Engineer":
-                    info.engineer = item_data
-                elif item_name == "Checker":
-                    info.checker = item_data
-                elif item_name == "Supervisor":
-                    info.supervisor = item_data
-                elif item_name == "Issue Code":
-                    info.issue_code = item_data
-                elif item_name == "Design Code":
-                    info.design_code = item_data
-                else:
-                    info.custom_fields[item_name] = item_data
-        
-        # User comment
-        try:
-            result = model.GetUserComment("")
-            comment = com_data(result, 0, None)
-            if comment is not None:
-                info.user_comment = comment
-        except Exception:
-            pass
-        
+        for key, value in read_project_items(model).items():
+            if key in STANDARD_FIELDS:
+                setattr(info, key.lower().replace(" ", "_"), value)
+            else:
+                info.custom_fields[key] = value
+        info.user_comment = cls.get_user_comment(model)
         return info
     
     @staticmethod
@@ -156,16 +123,7 @@ class ProjectInfo:
         Returns:
             Field value, or `None` if not found.
         """
-        result = model.GetProjectInfo(0, [], [])
-        num_items = com_data(result, 0, 0)
-        items = com_data(result, 1, None)
-        data = com_data(result, 2, None)
-        
-        if num_items > 0 and items and data:
-            for i in range(num_items):
-                if items[i] == item_name:
-                    return data[i]
-        return None
+        return read_project_items(model).get(item_name)
     
     @staticmethod
     def set_item(model, item_name: str, data: str) -> int:
@@ -192,8 +150,7 @@ class ProjectInfo:
 
         API: GetUserComment(Comment) -> Long
         """
-        result = model.GetUserComment("")
-        return com_data(result, 0, "")
+        return required_values("SapModel.GetUserComment", "project", lambda: model.GetUserComment(""), text)[0]
     
     @staticmethod
     def set_user_comment(model, comment: str) -> int:

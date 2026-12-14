@@ -9,8 +9,11 @@ Optimized version: uses `database_tables` for batch reads, greatly reducing API 
 
 from typing import List, Optional
 from .element_geometry import Model3D, FrameElement3D, CableElement3D, Point3D
-from ..section.frame_section import FrameSection
-from ..com_helper import com_ret
+from ..section.frame_section import FrameSection, FrameSectionType, read_section_type, read_shape
+from ..com_helper import (
+    boolean, integer, optional_text, required_fields, required_values, valid_columns,
+    valid_names, valid_numbers,
+)
 from ..config import config
 from ..logger import get_logger
 
@@ -101,13 +104,17 @@ class ModelExtractor:
         with ModelSnapshot(self.model, group=group_name, unit_scale=self.unit_scale) as snapshot:
             return self._extract_snapshot(snapshot)
 
-    def _extract_snapshot(self, snapshot, kinds=("frame", "cable"), model_name="SAP2000_Complete_Model"):
+    def _extract_snapshot(self, snapshot, kinds=("frame", "cable"), model_name="SAP2000_Complete_Model", *, progress=None):
+        from PySap2000.utils.progress import progress_reporter
+        reporter = progress_reporter(progress)
         model_3d = Model3D(model_name=model_name)
         previous = getattr(self, "_active_snapshot", None)
         self._active_snapshot = snapshot
         try:
             for kind in kinds:
-                for name, (joint_i, joint_j) in snapshot.connectivity(kind).items():
+                reporter("Reading SAP2000 " + kind + " connectivity")
+                connectivity = snapshot.connectivity(kind)
+                for name, (joint_i, joint_j) in reporter.items("Reading SAP2000 " + kind + " geometry", connectivity.items()):
                     section_name = snapshot.section_name(kind, name)
                     groups = snapshot.groups(kind, name)
                     common = dict(
@@ -202,24 +209,15 @@ class ModelExtractor:
         Returns:
             Rotation angle (degrees)
         """
-        try:
-            ret = self.model.FrameObj.GetLocalAxes(str(frame_name), 0.0, False)
-            if isinstance(ret, (list, tuple)) and len(ret) >= 1:
-                return float(ret[0])
-        except Exception:
-            pass
-        return 0.0
+        name = str(frame_name)
+        return required_values("FrameObj.GetLocalAxes", name,
+                               lambda: self.model.FrameObj.GetLocalAxes(name, 0.0, False), valid_numbers, boolean)[0]
     
     def _get_section_info(self, section_name: str) -> tuple:
         snapshot = getattr(self, "_active_snapshot", None)
         if snapshot is not None:
             return snapshot.frame_section(section_name, lambda: self._read_section_info(section_name))
         return self._read_section_info(section_name)
-
-    def _checked_section_result(self, result, section_name):
-        if com_ret(result, context=f"section({section_name})") != 0:
-            raise ValueError(f"section {section_name} read failed")
-        return result
 
     def _section_failure(self, section_name, exc):
         snapshot = getattr(self, "_active_snapshot", None)
@@ -236,138 +234,37 @@ class ModelExtractor:
             (section_type, section_params, material)
         """
         try:
-            # Ensure `section_name` is a string
             section_name = str(section_name)
-            
-            # Get section type.
-            ret = self._checked_section_result(self.model.PropFrame.GetTypeOAPI(section_name), section_name)
-            if not isinstance(ret, (list, tuple)) or len(ret) < 2 or ret[-1] != 0:
-                return ("Unknown", {}, "")
-            
-            type_val = ret[0]
-            
-            # Circle section (9)
-            if type_val == 9:
-                ret = self._checked_section_result(self.model.PropFrame.GetCircle(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 3:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("Circle", {"diameter": ret[2]}, material)
-            
-            # Rectangle section (8)
-            elif type_val == 8:
-                ret = self._checked_section_result(self.model.PropFrame.GetRectangle(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 4:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("Rect", {"height": ret[2], "width": ret[3]}, material)
-            
-            # Pipe section (7)
-            elif type_val == 7:
-                ret = self._checked_section_result(self.model.PropFrame.GetPipe(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 4:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("Pipe", {
-                        "outer_diameter": ret[2],
-                        "wall_thickness": ret[3]
-                    }, material)
-            
-            # Box section (6)
-            elif type_val == 6:
-                ret = self._checked_section_result(self.model.PropFrame.GetTube_1(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 6:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("Box", {
-                        "height": ret[2],
-                        "width": ret[3],
-                        "flange_thickness": ret[4],
-                        "web_thickness": ret[5]
-                    }, material)
-            
-            # I-section (1)
-            elif type_val == 1:
-                ret = self._checked_section_result(self.model.PropFrame.GetISection_1(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 8:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("I", {
-                        "height": ret[2],
-                        "top_width": ret[3],
-                        "flange_thickness": ret[4],
-                        "web_thickness": ret[5],
-                        "bottom_width": ret[6],
-                        "bottom_flange_thickness": ret[7]
-                    }, material)
-            
-            # Channel section (2)
-            elif type_val == 2:
-                ret = self._checked_section_result(self.model.PropFrame.GetChannel_2(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 7:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("Channel", {
-                        "height": ret[2],
-                        "width": ret[3],
-                        "flange_thickness": ret[4],
-                        "web_thickness": ret[5],
-                        "mirror": ret[6]
-                    }, material)
-            
-            # Tee section (3)
-            elif type_val == 3:
-                ret = self._checked_section_result(self.model.PropFrame.GetTee_1(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 7:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("Tee", {
-                        "height": ret[2],
-                        "width": ret[3],
-                        "flange_thickness": ret[4],
-                        "web_thickness": ret[5],
-                        "mirror": ret[6]
-                    }, material)
-            
-            # Angle section (4)
-            elif type_val == 4:
-                ret = self._checked_section_result(self.model.PropFrame.GetAngle_1(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 6:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("Angle", {
-                        "height": ret[2],
-                        "width": ret[3],
-                        "flange_thickness": ret[4],
-                        "web_thickness": ret[5]
-                    }, material)
-            
-            # Double-angle section (5)
-            elif type_val == 5:
-                ret = self._checked_section_result(self.model.PropFrame.GetDblAngle_2(section_name), section_name)
-                if isinstance(ret, (list, tuple)) and ret[-1] == 0 and len(ret) >= 8:
-                    material = ret[1] or "" if len(ret) >= 2 else ""
-                    return ("DblAngle", {
-                        "height": ret[2],
-                        "width": ret[3],
-                        "flange_thickness": ret[4],
-                        "web_thickness": ret[5],
-                        "separation": ret[6]
-                    }, material)
-            
-            # SD section (13) - Section Designer custom section
-            elif type_val == 13:
+            kind = read_section_type(self.model, section_name)
+            if kind == FrameSectionType.SD:
                 return self._get_sd_section_info(section_name)
-            
-            # Nonprismatic section (14)
-            elif type_val == 14:
+            if kind == FrameSectionType.VARIABLE:
                 return self._get_nonprismatic_section_info(section_name)
-            
-            # Unknown/unmatched type: use `FrameSection` for material fallback
-            material = ""
-            try:
-                section = FrameSection.get_by_name(self.model, section_name)
-                material = section.material or ""
-            except Exception:
-                pass
-            return ("Unknown", {}, material)
-            
-        except Exception as e:
-            self._section_failure(section_name, e)
-            _logger.warning(f"Warning: Failed to get section '{section_name}'  info: {e}")
-            return ("Unknown", {}, "")
+            data = read_shape(self.model, section_name, kind, allow_empty_material=True)
+            if data is None:
+                raise ValueError(f"Unsupported frame section type {kind}")
+            profile = {
+                FrameSectionType.CIRCLE: "Circle", FrameSectionType.RECTANGULAR: "Rect",
+                FrameSectionType.PIPE: "Pipe", FrameSectionType.BOX: "Box",
+                FrameSectionType.I_SECTION: "I", FrameSectionType.CHANNEL: "Channel",
+                FrameSectionType.T_SECTION: "Tee", FrameSectionType.ANGLE: "Angle",
+                FrameSectionType.DOUBLE_ANGLE: "DblAngle",
+            }.get(kind)
+            if profile is None:
+                return "Unknown", {}, data["material"]
+            aliases = {"bottom_flange_width": "bottom_width", "back_to_back_distance": "separation",
+                       "mirror_about_2": "mirror", "mirror_about_3": "mirror"}
+            if profile == "I":
+                aliases["width"] = "top_width"
+            if profile == "Circle":
+                aliases["outer_diameter"] = "diameter"
+            params = {aliases.get(key, key): value for key, value in data.items()
+                      if key not in {"file_name", "material", "color", "notes", "guid", "fillet_radius"}}
+            return profile, params, data["material"]
+        except Exception as exc:
+            self._section_failure(section_name, exc)
+            _logger.warning("Failed to read section %s: %s", section_name, exc)
+            return "Unknown", {}, ""
 
     def _get_sd_section_info(self, section_name: str) -> tuple:
         """
@@ -382,31 +279,24 @@ class ModelExtractor:
         Returns:
             ("SD", {"shapes": [...]}, material)
         """
-        from .section_profile import (
-            CircleProfile, RectProfile, IProfile, PipeProfile, BoxProfile,
-            ChannelProfile, TeeProfile, AngleProfile, DblAngleProfile,
-            rotate_profile_points, _transform_points
-        )
-        
         try:
-            ret = self.model.PropFrame.GetSDSection(
-                section_name, "", 0, [], [], 0, 0, "", ""
+            def valid(material, count, names, kinds, design, color, notes, guid):
+                return (optional_text(material) and valid_names(count, names) and valid_columns(count, kinds)
+                        and all(map(integer, kinds or ())) and integer(design) and integer(color)
+                        and optional_text(notes) and optional_text(guid))
+
+            material, num_shapes, shape_names, shape_types, *_ = required_fields(
+                "PropFrame.GetSDSection", section_name,
+                lambda: self.model.PropFrame.GetSDSection(section_name, "", 0, [], [], 0, 0, "", ""),
+                8, validate=valid,
             )
-            self._checked_section_result(ret, section_name)
-            if not isinstance(ret, (list, tuple)) or len(ret) < 5:
-                return ("Unknown", {}, "")
-            
-            material = ret[0] or ""
-            num_shapes = ret[1]
-            shape_names = ret[2] if ret[2] else []
-            shape_types = ret[3] if ret[3] else []
-            
+            material = material or ""
             shapes = []
             sd_shape = self.model.PropFrame.SDShape
             
             for i in range(num_shapes):
-                s_name = shape_names[i] if i < len(shape_names) else ""
-                s_type = shape_types[i] if i < len(shape_types) else 0
+                s_name = shape_names[i]
+                s_type = shape_types[i]
                 
                 shape_data = self._get_sd_shape_points(
                     sd_shape, section_name, s_name, s_type
@@ -431,7 +321,7 @@ class ModelExtractor:
     
     def _get_sd_shape_points(
         self, sd_shape, section_name: str, shape_name: str, shape_type: int
-    ) -> dict:
+    ) -> Optional[dict]:
         """
         Get profile points for a single sub-shape in an SD section
         
@@ -445,154 +335,77 @@ class ModelExtractor:
             {"shape_type": int, "shape_name": str, "points": [...], "inner_points": [...]} or `None`
         """
         from .section_profile import (
-            CircleProfile, RectProfile, IProfile, PipeProfile, BoxProfile,
-            ChannelProfile, TeeProfile, AngleProfile,
-            _transform_points
+            AngleProfile, BoxProfile, ChannelProfile, CircleProfile, DblAngleProfile,
+            IProfile, PipeProfile, RectProfile, TeeProfile, _transform_points,
         )
-        
+        target = f"{section_name}/{shape_name}"
+        result = {"shape_type": shape_type, "shape_name": shape_name}
+
+        def read(method, *validators):
+            return required_values("PropFrame.SDShape." + method, target,
+                                   lambda: getattr(sd_shape, method)(section_name, shape_name), *validators)
+
         try:
-            # 1 = I-section
-            if shape_type == 1:
-                r = sd_shape.GetISection(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 14 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    h, bf, tf, tw, bfb, tfb = r[6], r[7], r[8], r[9], r[10], r[11]
-                    rot = r[12]
-                    profile = IProfile(h, bf, bfb, tw, tf, tfb)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 2 = Channel
-            elif shape_type == 2:
-                r = sd_shape.GetChannel(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 12 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    h, bf, tf, tw = r[6], r[7], r[8], r[9]
-                    rot = r[10]
-                    profile = ChannelProfile(h, bf, tf, tw)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 3 = Tee
-            elif shape_type == 3:
-                r = sd_shape.GetTee(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 12 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    h, bf, tf, tw = r[6], r[7], r[8], r[9]
-                    rot = r[10]
-                    profile = TeeProfile(h, bf, tf, tw)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 4 = Angle
-            elif shape_type == 4:
-                r = sd_shape.GetAngle(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 12 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    h, bf, tf, tw = r[6], r[7], r[8], r[9]
-                    rot = r[10]
-                    profile = AngleProfile(h, bf, tf, tw)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 5 = Double Angle
-            elif shape_type == 5:
-                r = sd_shape.GetDblAngle(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 13 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    h, w, tf, tw, dis = r[6], r[7], r[8], r[9], r[10]
-                    rot = r[11]
-                    from .section_profile import DblAngleProfile
-                    profile = DblAngleProfile(h, w, tf, tw, dis)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 6 = Box/Tube
-            elif shape_type == 6:
-                r = sd_shape.GetTube(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 12 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    h, w, tf, tw = r[6], r[7], r[8], r[9]
-                    rot = r[10]
-                    profile = BoxProfile(h, w, tf, tw)
-                    outer = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    inner = _transform_points(profile.get_inner_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name,
-                            "points": outer, "inner_points": inner}
-            
-            # 7 = Pipe
-            elif shape_type == 7:
-                r = sd_shape.GetPipe(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 9 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    diameter, thickness = r[6], r[7]
-                    profile = PipeProfile(diameter, thickness)
-                    outer = _transform_points(profile.get_profile_points(), xc, yc, 0)
-                    inner = _transform_points(profile.get_inner_profile_points(), xc, yc, 0)
-                    return {"shape_type": shape_type, "shape_name": shape_name,
-                            "points": outer, "inner_points": inner}
-            
-            # 8 = Plate
-            elif shape_type == 8:
-                r = sd_shape.GetPlate(section_name, shape_name, "", 0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 9 and r[-1] == 0:
-                    xc, yc = r[3], r[4]
-                    thickness, w = r[5], r[6]
-                    rot = r[7]
-                    profile = RectProfile(w, thickness)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 101 = Solid Rectangle
-            elif shape_type == 101:
-                r = sd_shape.GetSolidRect(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, 0.0, 0.0, False, "")
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 10 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    h, w = r[6], r[7]
-                    rot = r[8]
-                    profile = RectProfile(w, h)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, rot)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 102 = Solid Circle
+            # Only out/in-out fields appear in COM replies. Name and ShapeName are inputs.
+            header = (optional_text, optional_text, integer)
+            if shape_type == 201:
+                def valid(mat, overwrite, count, xs, ys, radii, color, reinforcement, rebar):
+                    return (optional_text(mat) and optional_text(overwrite) and valid_columns(count, xs, ys, radii)
+                            and count >= 3 and valid_numbers(*xs, *ys, *radii) and integer(color)
+                            and boolean(reinforcement) and optional_text(rebar))
+
+                _, _, _, xs, ys, *_ = required_fields(
+                    "PropFrame.SDShape.GetPolygon", target,
+                    lambda: sd_shape.GetPolygon(section_name, shape_name), 9, validate=valid,
+                )
+                result["points"] = list(zip(xs, ys))
+                return result
+            if shape_type == 101:
+                _, _, _, xc, yc, height, width, rotation, _, _ = read(
+                    "GetSolidRect", *header, *([valid_numbers] * 5), boolean, optional_text,
+                )
+                profile = RectProfile(width, height)
             elif shape_type == 102:
-                r = sd_shape.GetSolidCircle(section_name, shape_name, "", "", 0, 0.0, 0.0, 0.0, False, 0, 0.0, 0.0, "", "")
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 8 and r[-1] == 0:
-                    xc, yc = r[4], r[5]
-                    diameter = r[6]
-                    profile = CircleProfile(diameter)
-                    pts = _transform_points(profile.get_profile_points(), xc, yc, 0)
-                    return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # 201 = Polygon
-            elif shape_type == 201:
-                r = sd_shape.GetPolygon(section_name, shape_name, "", "", 0, [], [], [], 0, False, "")
-                self._checked_section_result(r, f"{section_name}/{shape_name}")
-                if isinstance(r, (list, tuple)) and len(r) >= 6 and r[-1] == 0:
-                    num_pts = r[2]
-                    x_arr = r[3] if r[3] else []
-                    y_arr = r[4] if r[4] else []
-                    if num_pts > 0 and len(x_arr) >= num_pts and len(y_arr) >= num_pts:
-                        pts = [(x_arr[j], y_arr[j]) for j in range(num_pts)]
-                        return {"shape_type": shape_type, "shape_name": shape_name, "points": pts}
-            
-            # Other types (stiffeners, references, etc.) are skipped
-            
-        except Exception as e:
-            self._section_failure(section_name, e)
-            _logger.warning(f"  Warning: Failed to get SD sub-shape '{shape_name}' (type={shape_type}): {e}")
-        
-        return None
+                _, _, _, xc, yc, diameter, *_ = read(
+                    "GetSolidCircle", *header, *([valid_numbers] * 3), boolean, integer,
+                    valid_numbers, valid_numbers, optional_text, optional_text,
+                )
+                rotation = 0.0
+                profile = CircleProfile(diameter)
+            elif shape_type == 8:
+                _, _, xc, yc, thickness, width, rotation = read(
+                    "GetPlate", optional_text, integer, *([valid_numbers] * 5),
+                )
+                profile = RectProfile(width, thickness)
+            elif shape_type == 7:
+                _, _, _, xc, yc, diameter, thickness = read("GetPipe", *header, *([valid_numbers] * 4))
+                rotation = 0.0
+                profile = PipeProfile(diameter, thickness)
+            elif shape_type == 1:
+                _, _, _, xc, yc, h, bf, tf, tw, bfb, tfb, rotation = read(
+                    "GetISection", *header, *([valid_numbers] * 9),
+                )
+                profile = IProfile(h, bf, bfb, tw, tf, tfb)
+            elif shape_type in (2, 3, 4, 5, 6):
+                method, factory = {
+                    2: ("GetChannel", ChannelProfile), 3: ("GetTee", TeeProfile),
+                    4: ("GetAngle", AngleProfile), 5: ("GetDblAngle", DblAngleProfile),
+                    6: ("GetTube", BoxProfile),
+                }[shape_type]
+                _, _, _, xc, yc, *dimensions, rotation = read(
+                    method, *header, *([valid_numbers] * (8 if shape_type == 5 else 7)),
+                )
+                profile = factory(*dimensions)
+            else:
+                return None
+            result["points"] = _transform_points(profile.get_profile_points(), xc, yc, rotation)
+            if shape_type in (6, 7):
+                result["inner_points"] = _transform_points(profile.get_inner_profile_points(), xc, yc, rotation)
+            return result
+        except Exception as exc:
+            self._section_failure(target, exc)
+            _logger.warning("Failed to read SD shape %s: %s", target, exc)
+            return None
 
     def _get_nonprismatic_section_info(self, section_name: str) -> tuple:
         """
@@ -608,31 +421,23 @@ class ModelExtractor:
             ("NonPrismatic", {"segments": [...], "start_section": {...}, "end_section": {...}}, material)
         """
         try:
-            ret = self.model.PropFrame.GetNonPrismatic(
-                section_name, 0, [], [], [], [], [], [], 0, "", ""
-            )
-            self._checked_section_result(ret, section_name)
-            if not isinstance(ret, (list, tuple)) or len(ret) < 7:
-                return ("Unknown", {}, "")
-            
-            num_segments = ret[0]
-            start_secs = list(ret[1]) if ret[1] else []
-            end_secs = list(ret[2]) if ret[2] else []
-            lengths = list(ret[3]) if ret[3] else []
-            length_types = list(ret[4]) if ret[4] else []
-            ei33 = list(ret[5]) if ret[5] else []
-            ei22 = list(ret[6]) if ret[6] else []
-            
+            section = FrameSection(name=section_name)
+            section._get_nonprismatic(self.model)
+            num_segments = section.np_num_segments
+            start_secs, end_secs = section.np_start_secs, section.np_end_secs
+            lengths, length_types = section.np_lengths, section.np_length_types
+            ei33, ei22 = section.np_ei33, section.np_ei22
+
             # Build segment information
             segments = []
             for i in range(num_segments):
                 segments.append({
-                    "start_sec": start_secs[i] if i < len(start_secs) else "",
-                    "end_sec": end_secs[i] if i < len(end_secs) else "",
-                    "length": lengths[i] if i < len(lengths) else 0,
-                    "length_type": length_types[i] if i < len(length_types) else 1,
-                    "ei33": ei33[i] if i < len(ei33) else 1,
-                    "ei22": ei22[i] if i < len(ei22) else 1,
+                    "start_sec": start_secs[i],
+                    "end_sec": end_secs[i],
+                    "length": lengths[i],
+                    "length_type": length_types[i],
+                    "ei33": ei33[i],
+                    "ei22": ei22[i],
                 })
             
             # Get start section (first segment) and end section (last segment)

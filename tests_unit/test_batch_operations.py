@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 import pytest
-from PySap2000 import Application
+from PySap2000 import Application, CreateSkip
 
 
 def app_with_refreshes():
@@ -28,7 +28,7 @@ def test_legacy_batch_does_not_report_success_when_an_item_fails():
 def test_structured_batch_records_success_skips_and_failures_for_generators():
     app, refreshes = app_with_refreshes()
     events = []
-    result = app.create_objects((Item(code, str(i)) for i, code in enumerate([0, -1, 7, 0])), stop_on_error=False, on_progress=events.append)
+    result = app.create_objects((Item(code, str(i)) for i, code in enumerate([0, CreateSkip.ALREADY_EXISTS, 7, 0])), stop_on_error=False, on_progress=events.append)
     assert (result.created, result.skipped, result.failed, result.attempted) == (2, 1, 1, 4)
     assert result.return_code == 7 and not result.success
     assert [x.status for x in result.items] == ["created", "skipped", "failed", "created"]
@@ -82,3 +82,10 @@ def test_strict_batch_records_returned_failure(monkeypatch):
     with pytest.raises(COMError) as raised:
         app.create_objects([Item(name="done"), Item(7, "bad")])
     assert [(row.name, row.status) for row in raised.value.batch_result.items] == [("done", "created"), ("bad", "failed")]
+
+
+def test_unmarked_minus_one_is_a_failure_even_for_custom_hooks():
+    app, _ = app_with_refreshes()
+    result = app.create_objects([Item(-1), Item()])
+    assert not result.success and result.failed == 1 and result.skipped == 0
+    assert result.return_code == -1 and result.attempted == 1

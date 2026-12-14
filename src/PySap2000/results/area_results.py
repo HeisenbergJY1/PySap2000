@@ -23,7 +23,7 @@ from .data_classes import (
     AreaStrainShellResult, AreaStrainShellLayeredResult,
     AreaStressPlaneResult, AreaStressShellResult, AreaStressShellLayeredResult,
 )
-from PySap2000.com_helper import com_data
+from PySap2000.com_helper import com_data, native_read
 
 
 def get_area_force_shell(
@@ -54,12 +54,15 @@ def get_area_force_shell(
         for r in results:
             print(f"Point {r.point_elm}: F11={r.f11}, M11={r.m11}")
     """
-    result = model.Results.AreaForceShell(
+    result = native_read("Results.AreaForceShell", name, lambda: model.Results.AreaForceShell(
         name, int(item_type), 0, [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaForceShell", array_indices=range(1, 24))
+    num = result_count(
+        result, context="Results.AreaForceShell", array_indices=range(1, 24),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
 
     if num > 0:
         obj = com_data(result, 1)
@@ -88,29 +91,29 @@ def get_area_force_shell(
         
         return [
             AreaForceShellResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                f11=f11[i] if f11 else 0.0,
-                f22=f22[i] if f22 else 0.0,
-                f12=f12[i] if f12 else 0.0,
-                f_max=f_max[i] if f_max else 0.0,
-                f_min=f_min[i] if f_min else 0.0,
-                f_angle=f_angle[i] if f_angle else 0.0,
-                f_vm=f_vm[i] if f_vm else 0.0,
-                m11=m11[i] if m11 else 0.0,
-                m22=m22[i] if m22 else 0.0,
-                m12=m12[i] if m12 else 0.0,
-                m_max=m_max[i] if m_max else 0.0,
-                m_min=m_min[i] if m_min else 0.0,
-                m_angle=m_angle[i] if m_angle else 0.0,
-                v13=v13[i] if v13 else 0.0,
-                v23=v23[i] if v23 else 0.0,
-                v_max=v_max[i] if v_max else 0.0,
-                v_angle=v_angle[i] if v_angle else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                f11=f11[i],
+                f22=f22[i],
+                f12=f12[i],
+                f_max=f_max[i],
+                f_min=f_min[i],
+                f_angle=f_angle[i],
+                f_vm=f_vm[i],
+                m11=m11[i],
+                m22=m22[i],
+                m12=m12[i],
+                m_max=m_max[i],
+                m_min=m_min[i],
+                m_angle=m_angle[i],
+                v13=v13[i],
+                v23=v23[i],
+                v_max=v_max[i],
+                v_angle=v_angle[i],
             )
             for i in range(num)
         ]
@@ -133,14 +136,17 @@ def get_area_joint_force_plane(
     Returns:
         List of `AreaJointForcePlaneResult`.
     """
-    result = model.Results.AreaJointForcePlane(
+    result = native_read("Results.AreaJointForcePlane", name, lambda: model.Results.AreaJointForcePlane(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaJointForcePlane", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+    num = result_count(
+        result, context="Results.AreaJointForcePlane", array_indices=range(1, 13),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -158,18 +164,18 @@ def get_area_joint_force_plane(
         
         return [
             AreaJointForcePlaneResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                f1=f1[i] if f1 else 0.0,
-                f2=f2[i] if f2 else 0.0,
-                f3=f3[i] if f3 else 0.0,
-                m1=m1[i] if m1 else 0.0,
-                m2=m2[i] if m2 else 0.0,
-                m3=m3[i] if m3 else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                f1=f1[i],
+                f2=f2[i],
+                f3=f3[i],
+                m1=m1[i],
+                m2=m2[i],
+                m3=m3[i],
             )
             for i in range(num)
         ]
@@ -192,14 +198,17 @@ def get_area_joint_force_shell(
     Returns:
         List of `AreaJointForceShellResult`.
     """
-    result = model.Results.AreaJointForceShell(
+    result = native_read("Results.AreaJointForceShell", name, lambda: model.Results.AreaJointForceShell(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaJointForceShell", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+    num = result_count(
+        result, context="Results.AreaJointForceShell", array_indices=range(1, 13),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -217,18 +226,18 @@ def get_area_joint_force_shell(
         
         return [
             AreaJointForceShellResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                f1=f1[i] if f1 else 0.0,
-                f2=f2[i] if f2 else 0.0,
-                f3=f3[i] if f3 else 0.0,
-                m1=m1[i] if m1 else 0.0,
-                m2=m2[i] if m2 else 0.0,
-                m3=m3[i] if m3 else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                f1=f1[i],
+                f2=f2[i],
+                f3=f3[i],
+                m1=m1[i],
+                m2=m2[i],
+                m3=m3[i],
             )
             for i in range(num)
         ]
@@ -251,15 +260,18 @@ def get_area_strain_shell(
     Returns:
         List of `AreaStrainShellResult`.
     """
-    result = model.Results.AreaStrainShell(
+    result = native_read("Results.AreaStrainShell", name, lambda: model.Results.AreaStrainShell(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], [], [],
         [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaStrainShell", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24))
+    num = result_count(
+        result, context="Results.AreaStrainShell", array_indices=range(1, 25),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -282,19 +294,19 @@ def get_area_strain_shell(
         
         return [
             AreaStrainShellResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                e11=e11[i] if e11 else 0.0,
-                e22=e22[i] if e22 else 0.0,
-                g12=g12[i] if g12 else 0.0,
-                e_max=e_max[i] if e_max else 0.0,
-                e_min=e_min[i] if e_min else 0.0,
-                e_angle=e_angle[i] if e_angle else 0.0,
-                e_vm=e_vm[i] if e_vm else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                e11=e11[i],
+                e22=e22[i],
+                g12=g12[i],
+                e_max=e_max[i],
+                e_min=e_min[i],
+                e_angle=e_angle[i],
+                e_vm=e_vm[i],
                 e11_bot=result[14][i],
                 e22_bot=result[15][i],
                 g12_bot=result[16][i],
@@ -302,10 +314,10 @@ def get_area_strain_shell(
                 e_min_bot=result[18][i],
                 e_angle_bot=result[19][i],
                 e_vm_bot=result[20][i],
-                g13=g13[i] if g13 else 0.0,
-                g23=g23[i] if g23 else 0.0,
-                g_max=g_max[i] if g_max else 0.0,
-                g_angle=g_angle[i] if g_angle else 0.0,
+                g13=g13[i],
+                g23=g23[i],
+                g_max=g_max[i],
+                g_angle=g_angle[i],
             )
             for i in range(num)
         ]
@@ -328,12 +340,15 @@ def get_area_strain_shell_layered(
     Returns:
         List of `AreaStrainShellLayeredResult`.
     """
-    result = model.Results.AreaStrainShellLayered(
+    result = native_read("Results.AreaStrainShellLayered", name, lambda: model.Results.AreaStrainShellLayered(
         name, int(item_type), 0, [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaStrainShellLayered", array_indices=range(1, 21))
+    num = result_count(
+        result, context="Results.AreaStrainShellLayered", array_indices=range(1, 21),
+        string_indices=(1, 2, 3, 6, 7, 8), integer_indices=(4,), step_type_index=8,
+    )
 
     if num > 0:
         obj = com_data(result, 1)
@@ -359,26 +374,26 @@ def get_area_strain_shell_layered(
         
         return [
             AreaStrainShellLayeredResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                layer=layer[i] if layer else "",
-                int_pt_num=int_pt_num[i] if int_pt_num else 0,
-                int_pt_loc=int_pt_loc[i] if int_pt_loc else 0.0,
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                e11=e11[i] if e11 else 0.0,
-                e22=e22[i] if e22 else 0.0,
-                g12=g12[i] if g12 else 0.0,
-                e_max=e_max[i] if e_max else 0.0,
-                e_min=e_min[i] if e_min else 0.0,
-                e_angle=e_angle[i] if e_angle else 0.0,
-                e_vm=e_vm[i] if e_vm else 0.0,
-                g13=g13[i] if g13 else 0.0,
-                g23=g23[i] if g23 else 0.0,
-                g_max=g_max[i] if g_max else 0.0,
-                g_angle=g_angle[i] if g_angle else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                layer=layer[i],
+                int_pt_num=int_pt_num[i],
+                int_pt_loc=int_pt_loc[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                e11=e11[i],
+                e22=e22[i],
+                g12=g12[i],
+                e_max=e_max[i],
+                e_min=e_min[i],
+                e_angle=e_angle[i],
+                e_vm=e_vm[i],
+                g13=g13[i],
+                g23=g23[i],
+                g_max=g_max[i],
+                g_angle=g_angle[i],
             )
             for i in range(num)
         ]
@@ -401,14 +416,17 @@ def get_area_stress_plane(
     Returns:
         List of `AreaStressPlaneResult`.
     """
-    result = model.Results.AreaStressPlane(
+    result = native_read("Results.AreaStressPlane", name, lambda: model.Results.AreaStressPlane(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaStressPlane", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14))
+    num = result_count(
+        result, context="Results.AreaStressPlane", array_indices=range(1, 15),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -428,20 +446,20 @@ def get_area_stress_plane(
         
         return [
             AreaStressPlaneResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                s11=s11[i] if s11 else 0.0,
-                s22=s22[i] if s22 else 0.0,
-                s33=s33[i] if s33 else 0.0,
-                s12=s12[i] if s12 else 0.0,
-                s_max=s_max[i] if s_max else 0.0,
-                s_min=s_min[i] if s_min else 0.0,
-                s_angle=s_angle[i] if s_angle else 0.0,
-                s_vm=s_vm[i] if s_vm else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                s11=s11[i],
+                s22=s22[i],
+                s33=s33[i],
+                s12=s12[i],
+                s_max=s_max[i],
+                s_min=s_min[i],
+                s_angle=s_angle[i],
+                s_vm=s_vm[i],
             )
             for i in range(num)
         ]
@@ -464,16 +482,19 @@ def get_area_stress_shell(
     Returns:
         List of `AreaStressShellResult`.
     """
-    result = model.Results.AreaStressShell(
+    result = native_read("Results.AreaStressShell", name, lambda: model.Results.AreaStressShell(
         name, int(item_type),
         0, [], [], [], [], [], [],
         [], [], [], [], [], [], [],
         [], [], [], [], [], [], [],
         [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaStressShell", array_indices=(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24))
+    num = result_count(
+        result, context="Results.AreaStressShell", array_indices=range(1, 25),
+        string_indices=(1, 2, 3, 4, 5), step_type_index=5,
+    )
     
     if num > 0:
         obj = com_data(result, 1)
@@ -503,30 +524,30 @@ def get_area_stress_shell(
         
         return [
             AreaStressShellResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                s11_top=s11_top[i] if s11_top else 0.0,
-                s22_top=s22_top[i] if s22_top else 0.0,
-                s12_top=s12_top[i] if s12_top else 0.0,
-                s_max_top=s_max_top[i] if s_max_top else 0.0,
-                s_min_top=s_min_top[i] if s_min_top else 0.0,
-                s_angle_top=s_angle_top[i] if s_angle_top else 0.0,
-                s_vm_top=s_vm_top[i] if s_vm_top else 0.0,
-                s11_bot=s11_bot[i] if s11_bot else 0.0,
-                s22_bot=s22_bot[i] if s22_bot else 0.0,
-                s12_bot=s12_bot[i] if s12_bot else 0.0,
-                s_max_bot=s_max_bot[i] if s_max_bot else 0.0,
-                s_min_bot=s_min_bot[i] if s_min_bot else 0.0,
-                s_angle_bot=s_angle_bot[i] if s_angle_bot else 0.0,
-                s_vm_bot=s_vm_bot[i] if s_vm_bot else 0.0,
-                s13_avg=s13_avg[i] if s13_avg else 0.0,
-                s23_avg=s23_avg[i] if s23_avg else 0.0,
-                s_max_avg=s_max_avg[i] if s_max_avg else 0.0,
-                s_angle_avg=s_angle_avg[i] if s_angle_avg else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                s11_top=s11_top[i],
+                s22_top=s22_top[i],
+                s12_top=s12_top[i],
+                s_max_top=s_max_top[i],
+                s_min_top=s_min_top[i],
+                s_angle_top=s_angle_top[i],
+                s_vm_top=s_vm_top[i],
+                s11_bot=s11_bot[i],
+                s22_bot=s22_bot[i],
+                s12_bot=s12_bot[i],
+                s_max_bot=s_max_bot[i],
+                s_min_bot=s_min_bot[i],
+                s_angle_bot=s_angle_bot[i],
+                s_vm_bot=s_vm_bot[i],
+                s13_avg=s13_avg[i],
+                s23_avg=s23_avg[i],
+                s_max_avg=s_max_avg[i],
+                s_angle_avg=s_angle_avg[i],
             )
             for i in range(num)
         ]
@@ -549,12 +570,15 @@ def get_area_stress_shell_layered(
     Returns:
         List of `AreaStressShellLayeredResult`.
     """
-    result = model.Results.AreaStressShellLayered(
+    result = native_read("Results.AreaStressShellLayered", name, lambda: model.Results.AreaStressShellLayered(
         name, int(item_type), 0, [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []
-    )
+    ))
     
     from ._validation import result_count
-    num = result_count(result, context="Results.AreaStressShellLayered", array_indices=range(1, 21))
+    num = result_count(
+        result, context="Results.AreaStressShellLayered", array_indices=range(1, 21),
+        string_indices=(1, 2, 3, 6, 7, 8), integer_indices=(4,), step_type_index=8,
+    )
 
     if num > 0:
         obj = com_data(result, 1)
@@ -580,26 +604,26 @@ def get_area_stress_shell_layered(
         
         return [
             AreaStressShellLayeredResult(
-                obj=obj[i] if obj else "",
-                elm=elm[i] if elm else "",
-                layer=layer[i] if layer else "",
-                int_pt_num=int_pt_num[i] if int_pt_num else 0,
-                int_pt_loc=int_pt_loc[i] if int_pt_loc else 0.0,
-                point_elm=point_elm[i] if point_elm else "",
-                load_case=load_case[i] if load_case else "",
-                step_type=(step_type[i] or "") if step_type else "",
-                step_num=step_num[i] if step_num else 0.0,
-                s11=s11[i] if s11 else 0.0,
-                s22=s22[i] if s22 else 0.0,
-                s12=s12[i] if s12 else 0.0,
-                s_max=s_max[i] if s_max else 0.0,
-                s_min=s_min[i] if s_min else 0.0,
-                s_angle=s_angle[i] if s_angle else 0.0,
-                s_vm=s_vm[i] if s_vm else 0.0,
-                s13=s13[i] if s13 else 0.0,
-                s23=s23[i] if s23 else 0.0,
-                s_max_shear=s_max_shear[i] if s_max_shear else 0.0,
-                s_angle_shear=s_angle_shear[i] if s_angle_shear else 0.0,
+                obj=obj[i],
+                elm=elm[i],
+                layer=layer[i],
+                int_pt_num=int_pt_num[i],
+                int_pt_loc=int_pt_loc[i],
+                point_elm=point_elm[i],
+                load_case=load_case[i],
+                step_type=step_type[i] or "",
+                step_num=step_num[i],
+                s11=s11[i],
+                s22=s22[i],
+                s12=s12[i],
+                s_max=s_max[i],
+                s_min=s_min[i],
+                s_angle=s_angle[i],
+                s_vm=s_vm[i],
+                s13=s13[i],
+                s23=s23[i],
+                s_max_shear=s_max_shear[i],
+                s_angle_shear=s_angle_shear[i],
             )
             for i in range(num)
         ]

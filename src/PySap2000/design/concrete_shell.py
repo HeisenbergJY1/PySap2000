@@ -8,7 +8,7 @@ API path: `SapModel.DesignConcreteShell`
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import com_ret, required_values, text
 
 from typing import Union
 
@@ -26,8 +26,8 @@ def get_concrete_shell_code(model) -> str:
     Returns:
         Code name string
     """
-    result = model.DesignConcreteShell.GetCode("")
-    return com_data(result, 0, "")
+    return required_values("DesignConcreteShell.GetCode", "design",
+                           lambda: model.DesignConcreteShell.GetCode(''), text)[0]
 
 
 def set_concrete_shell_code(model, code: Union[ConcreteShellDesignCode, str]) -> int:

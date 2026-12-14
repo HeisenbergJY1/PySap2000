@@ -15,11 +15,11 @@ Modifier array `Value[3]`:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_values, vector
 
 
 from dataclasses import dataclass
-from typing import List, Tuple, Optional, Union
+from typing import List, Tuple, Union
 from enum import IntEnum
 
 
@@ -90,7 +90,7 @@ def set_cable_modifiers(
     return checked_result(model.CableObj.SetModifiers(str(cable_name), values, int(item_type)), context="CableObj.SetModifiers")
 
 
-def get_cable_modifiers(model, cable_name: str) -> Optional[CableModifiers]:
+def get_cable_modifiers(model, cable_name: str) -> CableModifiers:
     """
     Get modifiers assigned to a cable object.
     
@@ -99,23 +99,17 @@ def get_cable_modifiers(model, cable_name: str) -> Optional[CableModifiers]:
         cable_name: Cable object name
     
     Returns:
-        `CableModifiers`, or `None` if the query fails.
+        `CableModifiers`.
     
     Example:
         modifiers = get_cable_modifiers(model, "1")
         if modifiers:
             print(f"Area modifier: {modifiers.area}")
     """
-    try:
-        result = model.CableObj.GetModifiers(str(cable_name), [0.0, 0.0, 0.0])
-        values = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and values:
-            return CableModifiers.from_list(list(values))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="cable/modifier.py")
-        pass
-    return None
+    name = str(cable_name)
+    values, = required_values("CableObj.GetModifiers", name,
+                              lambda: model.CableObj.GetModifiers(name, [0.0] * 3), vector(3))
+    return CableModifiers.from_list(list(values))
 
 
 def delete_cable_modifiers(

@@ -58,19 +58,41 @@ API Reference:
     - SetLoadWindPressure_1 / GetLoadWindPressure_1 / DeleteLoadWindPressure
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import checked_result, com_data, com_ret, commit_write, propagate_com_error, readback_data
-from PySap2000.structure_core._state import fields, guid_state, group_state, modifier_state, area_advanced_state, area_mesh_state, area_spring_state, area_thickness_state, area_offset_state
-
-
-
 from dataclasses import dataclass, field
-from typing import Optional, List, Tuple, Union, ClassVar
 from enum import IntEnum
-from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
+from typing import ClassVar, List, Optional, Tuple, Union
 
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._names import NameInput, normalize_names
+from PySap2000._loaded import LoadedFields, fresh_read
+from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    commit_write,
+    propagate_com_error,
+    read_name_list,
+    readback_data,
+    required_fields,
+    required_values,
+    text,
+    valid_name,
+    valid_names,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
+from PySap2000.structure_core._state import (
+    area_advanced_state,
+    area_mesh_state,
+    area_offset_state,
+    area_spring_state,
+    area_thickness_state,
+    fields,
+    group_state,
+    guid_state,
+    modifier_state,
+)
 
 
 class AreaType(IntEnum):
@@ -280,7 +302,7 @@ class AreaLocalAxesAdvanced:
 
 
 @dataclass
-class Area:
+class Area(LoadedFields):
     """
     Area element data object.
 
@@ -374,7 +396,7 @@ class Area:
                 existing = creation_names(model, self._object_type)
                 if user_name in existing:
                     _log.warning(f"Area '{user_name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="structure_core/area.py")
                 pass
@@ -392,20 +414,19 @@ class Area:
         from PySap2000.utils.validation import validate_object_name
         num_points = len(self.points)
         invalidate_table_metadata(model)
-        result = checked_result(model.AreaObj.AddByPoint(
+        return creation_write(lambda: model.AreaObj.AddByPoint(
             num_points,
             [validate_object_name(name) for name in self.points],
             "",
             self.section,
             user_name
-        ), context="AreaObj.AddByPoint")
-        return self._parse_create_result(result)
+        ), context="AreaObj.AddByPoint", assign_to=self)
     
     def _create_by_coord(self, model, user_name: str) -> int:
         """Create an area object from coordinates"""
         num_points = len(self.x_coords)
         invalidate_table_metadata(model)
-        result = checked_result(model.AreaObj.AddByCoord(
+        return creation_write(lambda: model.AreaObj.AddByCoord(
             num_points,
             self.x_coords,
             self.y_coords,
@@ -414,27 +435,23 @@ class Area:
             self.section,
             user_name,
             self.coordinate_system
-        ), context="AreaObj.AddByCoord")
-        return self._parse_create_result(result)
-    
-    def _parse_create_result(self, result) -> int:
-        """Parse creation result"""
-        ret = com_ret(result)
-        # assigned name: 3if there are 3+ elements it is at the second-to-last index, otherwise the first index
-        if com_data(result, 2) is not None:
-            assigned_name = com_data(result, -2)
-        else:
-            assigned_name = com_data(result, 0)
-        if ret == 0 and isinstance(assigned_name, str) and assigned_name:
-            self.no = assigned_name
-        return ret
+        ), context="AreaObj.AddByCoord", assign_to=self)
 
     # ==================== Fetch methods ====================
     
-    def _get(self, model) -> 'Area':
+    @classmethod
+    @model_operation(read_only=True)
+    def get_basic(cls, model, name: str) -> 'Area':
+        """Read only connectivity and property assignment, without optional detail or calculations."""
+        return cls(no=name)._get(model, include_details=False)
+
+    @fresh_read
+    def _get(self, model, *, include_details: bool = True) -> 'Area':
         """Fetch area-object data from SAP2000."""
         self._get_points(model)
         self._get_property(model)
+        if not include_details:
+            return self
         self._get_local_axes(model)
         self._get_auto_mesh(model)
         self._get_modifiers(model)
@@ -449,178 +466,87 @@ class Area:
         Get area-object point names
         API: GetPoints(Name, NumberPoints, Point[])
         """
-        try:
-            result = model.AreaObj.GetPoints(str(self.no), 0, [])
-            num_points = com_data(result, 0)
-            points = com_data(result, 1)
-            ret = com_ret(result)
-            if ret == 0 and points:
-                self.points = list(points)
-                return self.points
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
-    
-    def _get_property(self, model) -> Optional[str]:
-        """Get area section-property name"""
-        try:
-            result = model.AreaObj.GetProperty(str(self.no), "")
-            prop = com_data(result, 0)
-            if prop is not None:
-                self.section = prop
-                return self.section
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
-    
-    def _get_local_axes(self, model) -> Optional[float]:
+        name = str(self.no)
+        _, points = required_fields("AreaObj.GetPoints", name, lambda: model.AreaObj.GetPoints(name, 0, []),
+                                    2, validate=lambda n, items: valid_names(n, items) and n >= 3)
+        self.points = list(points)
+        self._mark_loaded("points")
+        return self.points
+
+    def _get_property(self, model) -> str:
+        """Get the assigned area property."""
+        name = str(self.no)
+        self.section, = required_fields("AreaObj.GetProperty", name, lambda: model.AreaObj.GetProperty(name, ""),
+                                        1, validate=valid_name)
+        self._mark_loaded("section")
+        return self.section
+
+    def _get_local_axes(self, model) -> float:
         """Get local-axis angle"""
-        try:
-            result = model.AreaObj.GetLocalAxes(str(self.no), 0.0, False)
-            angle = com_data(result, 0)
-            advanced = com_data(result, 1)
-            if angle is not None:
-                self.local_axis_angle = angle
-                if advanced:
-                    self._get_local_axes_advanced(model)
-                return self.local_axis_angle
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        angle, advanced = self.get_local_axes(model)
+        if advanced:
+            self._get_local_axes_advanced(model)
+        return angle
     
     def _get_local_axes_advanced(self, model) -> Optional[AreaLocalAxesAdvanced]:
         """
         Get advanced local-axis settings
         API: GetLocalAxesAdvanced(Name, Active, Plane2, PlVectOpt, PlCSys, PlDir[], PlPt[], PlVect[])
         """
-        try:
-            result = model.AreaObj.GetLocalAxesAdvanced(
-                str(self.no), False, 0, 0, "", [], [], []
-            )
-            if com_data(result, 7) is not None:
-                active = com_data(result, 0)
-                plane2 = com_data(result, 1)
-                pl_vect_opt = com_data(result, 2)
-                pl_csys = com_data(result, 3)
-                pl_dir = com_data(result, 4)
-                pl_pt = com_data(result, 5)
-                pl_vect = com_data(result, 6)
-                ret = com_ret(result)
-                
-                if ret == 0 and active:
-                    self.local_axes_advanced = AreaLocalAxesAdvanced(
-                        active=active,
-                        plane2=plane2,
-                        pl_vect_opt=PlaneRefVectorOption(pl_vect_opt) if pl_vect_opt else PlaneRefVectorOption.COORDINATE_DIRECTION,
-                        pl_csys=pl_csys or "Global",
-                        pl_dir=tuple(pl_dir) if pl_dir else (1, 2),
-                        pl_pt=tuple(pl_pt) if pl_pt else ("", ""),
-                        pl_vect=tuple(pl_vect) if pl_vect else (0.0, 0.0, 0.0)
-                    )
-                    return self.local_axes_advanced
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
-    
-    def _get_auto_mesh(self, model) -> Optional[AreaAutoMesh]:
+        from PySap2000.area.local_axes import get_area_local_axes_advanced
+        axes = get_area_local_axes_advanced(model, str(self.no))
+        self.local_axes_advanced = AreaLocalAxesAdvanced(**vars(axes)) if axes.active else None
+        self._mark_loaded("local_axes_advanced")
+        return self.local_axes_advanced
+
+    def _get_auto_mesh(self, model) -> AreaAutoMesh:
         """Get automatic meshing settings"""
-        try:
-            result = model.AreaObj.GetAutoMesh(
-                str(self.no), 0, 0, 0, 0.0, 0.0, False, False, False, 0.0, 0.0,
-                False, False, False, False, "", False, 0.0
-            )
-            if com_data(result, 17) is not None:
-                self.auto_mesh = AreaAutoMesh(
-                    mesh_type=AreaMeshType(com_data(result, 0)) if com_data(result, 0) is not None else AreaMeshType.NO_MESH,
-                    n1=com_data(result, 1) or 2,
-                    n2=com_data(result, 2) or 2,
-                    max_size1=com_data(result, 3) or 0.0,
-                    max_size2=com_data(result, 4) or 0.0,
-                    point_on_edge_from_line=com_data(result, 5) or False,
-                    point_on_edge_from_point=com_data(result, 6) or False,
-                    extend_cookie_cut_lines=com_data(result, 7) or False,
-                    rotation=com_data(result, 8) or 0.0,
-                    max_size_general=com_data(result, 9) or 0.0,
-                    local_axes_on_edge=com_data(result, 10) or False,
-                    local_axes_on_face=com_data(result, 11) or False,
-                    restraints_on_edge=com_data(result, 12) or False,
-                    restraints_on_face=com_data(result, 13) or False,
-                    group=com_data(result, 14) or "ALL",
-                    sub_mesh=com_data(result, 15) or False,
-                    sub_mesh_size=com_data(result, 16) or 0.0
-                )
-                return self.auto_mesh
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
-    
-    def _get_modifiers(self, model) -> Optional[List[float]]:
+        from PySap2000.area.auto_mesh import get_area_auto_mesh
+        values = vars(get_area_auto_mesh(model, str(self.no))).copy()
+        values["mesh_type"] = AreaMeshType(values["mesh_type"])
+        self.auto_mesh = AreaAutoMesh(**values)
+        self._mark_loaded("auto_mesh")
+        return self.auto_mesh
+
+    def _get_modifiers(self, model) -> List[float]:
         """Get modifiers"""
-        try:
-            result = model.AreaObj.GetModifiers(str(self.no), [])
-            modifiers = com_data(result, 0)
-            ret = com_ret(result)
-            if ret == 0 and modifiers:
-                    self.modifiers = list(modifiers)
-                    return self.modifiers
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
-    
-    def _get_mass(self, model) -> Optional[float]:
+        from PySap2000.area.modifier import get_area_modifiers_tuple
+        self.modifiers = list(get_area_modifiers_tuple(model, str(self.no)))
+        self._mark_loaded("modifiers")
+        return self.modifiers
+
+    def _get_mass(self, model) -> float:
         """Get added mass"""
-        try:
-            result = model.AreaObj.GetMass(str(self.no), 0.0)
-            mass = com_data(result, 0)
-            if mass is not None:
-                self.mass_per_area = mass
-                return self.mass_per_area
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        from PySap2000.area.mass import get_area_mass
+        self.mass_per_area = get_area_mass(model, str(self.no))
+        self._mark_loaded("mass_per_area")
+        return self.mass_per_area
     
     def _get_group_assign(self, model) -> Optional[List[str]]:
         """Get groups containing this area object"""
         state = group_state(model.AreaObj, str(self.no))
         self.groups = state["groups"]
+        self._mark_loaded("groups")
         return self.groups
     
     def _get_selected(self, model) -> bool:
         """Get selection state"""
-        try:
-            result = model.AreaObj.GetSelected(str(self.no), False)
-            selected = com_data(result, 0)
-            if selected is not None:
-                self.selected = selected
-                return self.selected
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return False
+        name = str(self.no)
+        self.selected, = required_values("AreaObj.GetSelected", name, lambda: model.AreaObj.GetSelected(name, False), boolean)
+        self._mark_loaded("selected")
+        return self.selected
     
     def _get_guid(self, model):
         """Get area-object GUID"""
-        try:
-            result = model.AreaObj.GetGUID(str(self.no), "")
-            guid = com_data(result, 0)
-            if guid is not None:
-                self.guid = guid
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
+        name = str(self.no)
+        self.guid, = required_values("AreaObj.GetGUID", name, lambda: model.AreaObj.GetGUID(name, ""), valid_name)
+        self._mark_loaded("guid")
 
 
     # ==================== Public query methods ====================
     
     @classmethod
-    def get_all(cls, model, names: List[str] = None) -> List['Area']:
+    def get_all(cls, model, names: Optional[NameInput] = None) -> List['Area']:
         """
         Get all area objects
         
@@ -644,7 +570,7 @@ class Area:
             names = cls.get_name_list(model)
         
         areas = []
-        for name in names:
+        for name in normalize_names(names):
             area = cls(no=name)
             area._get(model)
             areas.append(area)
@@ -685,6 +611,7 @@ class Area:
         return model.AreaObj.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """
         Get all area-object names
@@ -695,14 +622,10 @@ class Area:
         Returns:
             List of area-object names
         """
-        result = model.AreaObj.GetNameList(0, [])
-        
-        names = com_data(result, 1)
-        if names is not None:
-            return list(names)
-        return []
+        return read_name_list(model, "AreaObj")
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_section_name_list(model) -> List[str]:
         """
         Get all area section-property names
@@ -713,12 +636,7 @@ class Area:
         Returns:
             List of section-property names
         """
-        result = model.PropArea.GetNameList(0, [])
-        
-        names = com_data(result, 1)
-        if names is not None:
-            return list(names)
-        return []
+        return read_name_list(model, "PropArea")
 
     # ==================== Delete and update methods ====================
     
@@ -810,30 +728,20 @@ class Area:
         return commit_write(self, lambda: model.AreaObj.SetThickness(str(self.no), thickness_type, thickness_pattern, thickness_pattern_sf, thickness, item_type),
                             lambda: area_thickness_state(api, name), context="AreaObj.SetThickness", item_type=item_type)
     
-    def get_thickness(self, model) -> Optional[dict]:
+    def get_thickness(self, model) -> dict:
         """
         Get area thickness override
         
         Returns:
-            Dictionary with thickness info, or `None` on failure
+            Dictionary with thickness info
         """
-        try:
-            result = model.AreaObj.GetThickness(str(self.no), 0, "", 0.0, [])
-            if com_data(result, 4) is not None:
-                self.thickness_type = AreaThicknessType(com_data(result, 0)) if com_data(result, 0) is not None else AreaThicknessType.NO_OVERWRITE
-                self.thickness_pattern = com_data(result, 1) or ""
-                self.thickness_pattern_sf = com_data(result, 2) or 1.0
-                self.thickness = list(com_data(result, 3)) if com_data(result, 3) else None
-                return {
-                    "thickness_type": self.thickness_type,
-                    "thickness_pattern": self.thickness_pattern,
-                    "thickness_pattern_sf": self.thickness_pattern_sf,
-                    "thickness": self.thickness
-                }
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        from PySap2000.area.thickness import get_area_thickness
+        state = vars(get_area_thickness(model, str(self.no))).copy()
+        state["thickness_type"] = AreaThicknessType(state["thickness_type"])
+        for key, value in state.items():
+            setattr(self, key, value)
+        self._mark_loaded(*state)
+        return state
 
     # ==================== Local-axis methods ====================
     
@@ -860,24 +768,23 @@ class Area:
         return commit_write(self, lambda: model.AreaObj.SetLocalAxes(str(self.no), angle, item_type),
                             lambda: {"local_axis_angle": readback_data(api.GetLocalAxes(name), 2, context="GetLocalAxes")[0]}, context="AreaObj.SetLocalAxes", item_type=item_type)
     
-    def get_local_axes(self, model) -> Optional[Tuple[float, bool]]:
+    def get_local_axes(self, model) -> Tuple[float, bool]:
         """
         Get area local-axis angle
         
         Returns:
-            (Angle, whether advanced settings exist) tuple, or `None` on failure
+            (Angle, whether advanced settings exist) tuple
         """
-        try:
-            result = model.AreaObj.GetLocalAxes(str(self.no), 0.0, False)
-            angle = com_data(result, 0)
-            advanced = com_data(result, 1)
-            if angle is not None:
-                self.local_axis_angle = angle
-                return (self.local_axis_angle, advanced)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        from PySap2000.area.local_axes import get_area_local_axes
+        axes = get_area_local_axes(model, str(self.no))
+        self.local_axis_angle = axes.angle
+        self._mark_loaded("local_axis_angle")
+        if axes.advanced:
+            self._forget_loaded("local_axes_advanced")
+        else:
+            self.local_axes_advanced = None
+            self._mark_loaded("local_axes_advanced")
+        return axes.angle, axes.advanced
     
     def set_local_axes_advanced(
         self,
@@ -930,7 +837,7 @@ class Area:
 
     # ==================== Transformation-matrix methods ====================
     
-    def get_transformation_matrix(self, model, is_global: bool = True) -> Optional[List[float]]:
+    def get_transformation_matrix(self, model, is_global: bool = True) -> List[float]:
         """
         Get area transformation matrix
         
@@ -942,7 +849,7 @@ class Area:
             is_global: True=global coordinate system, False=current coordinate system
             
         Returns:
-            List of 9 direction-cosine values `[c0, c1, c2, c3, c4, c5, c6, c7, c8]`, or `None` on failure
+            List of 9 direction-cosine values `[c0, c1, c2, c3, c4, c5, c6, c7, c8]`
             
         Example:
             matrix = area.get_transformation_matrix(model)
@@ -950,16 +857,8 @@ class Area:
                 # Matrix equation: [GlobalX, GlobalY, GlobalZ] = [c0-c8] * [Local1, Local2, Local3]
                 print(f"Transformation matrix: {matrix}")
         """
-        try:
-            result = model.AreaObj.GetTransformationMatrix(str(self.no), [], is_global)
-            matrix = com_data(result, 0)
-            ret = com_ret(result)
-            if ret == 0 and matrix:
-                    return list(matrix)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        from PySap2000.area.local_axes import get_area_transformation_matrix
+        return list(get_area_transformation_matrix(model, str(self.no), is_global))
 
 
     # ==================== Auto-mesh methods ====================
@@ -1116,18 +1015,13 @@ class Area:
         return commit_write(self, lambda: model.AreaObj.SetMaterialOverwrite(str(self.no), prop_name, item_type),
                             lambda: fields(api.GetMaterialOverwrite(name), ("material_overwrite",), "GetMaterialOverwrite"), context="AreaObj.SetMaterialOverwrite", item_type=item_type)
     
-    def get_material_overwrite(self, model) -> Optional[str]:
+    def get_material_overwrite(self, model) -> str:
         """Get area material override"""
-        try:
-            result = model.AreaObj.GetMaterialOverwrite(str(self.no), "")
-            mat = com_data(result, 0)
-            if mat is not None:
-                self.material_overwrite = mat
-                return self.material_overwrite
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        name = str(self.no)
+        self.material_overwrite, = required_values("AreaObj.GetMaterialOverwrite", name,
+                                                   lambda: model.AreaObj.GetMaterialOverwrite(name, ""), text)
+        self._mark_loaded("material_overwrite")
+        return self.material_overwrite
 
     # ==================== Material-temperature methods ====================
     
@@ -1156,18 +1050,14 @@ class Area:
         return commit_write(self, lambda: model.AreaObj.SetMatTemp(str(self.no), temp, pattern_name, item_type),
                             lambda: fields(api.GetMatTemp(name), ("mat_temp", "mat_temp_pattern"), "GetMatTemp"), context="AreaObj.SetMatTemp", item_type=item_type)
     
-    def get_mat_temp(self, model) -> Optional[Tuple[float, str]]:
+    def get_mat_temp(self, model) -> Tuple[float, str]:
         """Get area material temperature"""
-        try:
-            result = model.AreaObj.GetMatTemp(str(self.no), 0.0, "")
-            if com_data(result, 2) is not None:
-                self.mat_temp = com_data(result, 0)
-                self.mat_temp_pattern = com_data(result, 1)
-                return (self.mat_temp, self.mat_temp_pattern)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        name = str(self.no)
+        self.mat_temp, self.mat_temp_pattern = required_values(
+            "AreaObj.GetMatTemp", name, lambda: model.AreaObj.GetMatTemp(name, 0.0, ""), valid_numbers, text,
+        )
+        self._mark_loaded("mat_temp", "mat_temp_pattern")
+        return self.mat_temp, self.mat_temp_pattern
 
     # ==================== Offset methods ====================
     
@@ -1200,25 +1090,15 @@ class Area:
         return commit_write(self, lambda: model.AreaObj.SetOffsets(str(self.no), int(offset_type), offset_pattern, offset_pattern_sf, offsets, item_type),
                             lambda: area_offset_state(api, name), context="AreaObj.SetOffsets", item_type=item_type)
     
-    def get_offsets(self, model) -> Optional[dict]:
+    def get_offsets(self, model) -> dict:
         """Get area offsets"""
-        try:
-            result = model.AreaObj.GetOffsets(str(self.no), 0, "", 0.0, [])
-            if com_data(result, 4) is not None:
-                self.offset_type = AreaOffsetType(com_data(result, 0)) if com_data(result, 0) is not None else AreaOffsetType.NO_OFFSET
-                self.offset_pattern = com_data(result, 1) or ""
-                self.offset_pattern_sf = com_data(result, 2) or 1.0
-                self.offsets = list(com_data(result, 3)) if com_data(result, 3) else None
-                return {
-                    "offset_type": self.offset_type,
-                    "offset_pattern": self.offset_pattern,
-                    "offset_pattern_sf": self.offset_pattern_sf,
-                    "offsets": self.offsets
-                }
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        from PySap2000.area.offset import get_area_offset
+        state = vars(get_area_offset(model, str(self.no))).copy()
+        state["offset_type"] = AreaOffsetType(state["offset_type"])
+        for key, value in state.items():
+            setattr(self, key, value)
+        self._mark_loaded(*state)
+        return state
 
     # ==================== Spring methods ====================
     
@@ -1271,6 +1151,7 @@ class Area:
         """Get area springs."""
         state = area_spring_state(model.AreaObj, str(self.no))
         self.springs = state["springs"]
+        self._mark_loaded("springs")
         return self.springs
     
     def delete_spring(self, model, item_type: ItemType = ItemType.OBJECT) -> int:
@@ -1309,16 +1190,10 @@ class Area:
     
     def get_edge_constraint(self, model) -> bool:
         """Get area edge constraints."""
-        try:
-            result = model.AreaObj.GetEdgeConstraint(str(self.no), False)
-            ec = com_data(result, 0)
-            if ec is not None:
-                self.edge_constraint = ec
-                return self.edge_constraint
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return False
+        from PySap2000.area.edge_constraint import get_area_edge_constraint
+        self.edge_constraint = get_area_edge_constraint(model, str(self.no))
+        self._mark_loaded("edge_constraint")
+        return self.edge_constraint
 
     # ==================== Group methods ====================
     
@@ -1396,23 +1271,16 @@ class Area:
 
     # ==================== Element methods ====================
     
-    def get_elements(self, model) -> Optional[List[str]]:
+    def get_elements(self, model) -> List[str]:
         """
         Get analysis-element names corresponding to this area object
         
         Returns:
-            List of analysis-element names, or `None` on failure
+            List of analysis-element names
         """
-        try:
-            result = model.AreaObj.GetElm(str(self.no), 0, [])
-            num_elms = com_data(result, 0, 0)
-            elms = com_data(result, 1)
-            if num_elms > 0 and elms:
-                    return list(elms)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return None
+        from PySap2000.com_helper import required_names
+        name = str(self.no)
+        return required_names("AreaObj.GetElm", name, lambda: model.AreaObj.GetElm(name, 0, []))
 
     # ==================== Other methods ====================
     
@@ -1472,33 +1340,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[AreaLoadGravity]:
         """Get area gravity loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadGravity(
-                str(self.no), 0, [], [], [], [], [], [], item_type
-            )
-            if com_data(result, 7) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                csys_list = com_data(result, 3)
-                x_list = com_data(result, 4)
-                y_list = com_data(result, 5)
-                z_list = com_data(result, 6)
-                
-                for i in range(num_items):
-                    loads.append(AreaLoadGravity(
-                        area_name=area_names[i] if area_names else str(self.no),
-                        load_pattern=load_pats[i] if load_pats else "",
-                        x=x_list[i] if x_list else 0.0,
-                        y=y_list[i] if y_list else 0.0,
-                        z=z_list[i] if z_list else 0.0,
-                        csys=csys_list[i] if csys_list else "Global"
-                    ))
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_gravity
+        rows = get_area_load_gravity(model, str(self.no), item_type)
+        return [AreaLoadGravity(**vars(row)) for row in rows]
     
     def delete_load_gravity(
         self,
@@ -1546,31 +1390,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[AreaLoadUniform]:
         """Get area uniform loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadUniform(
-                str(self.no), 0, [], [], [], [], [], item_type
-            )
-            if com_data(result, 6) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                csys_list = com_data(result, 3)
-                dir_list = com_data(result, 4)
-                value_list = com_data(result, 5)
-                
-                for i in range(num_items):
-                    loads.append(AreaLoadUniform(
-                        area_name=area_names[i] if area_names else str(self.no),
-                        load_pattern=load_pats[i] if load_pats else "",
-                        value=value_list[i] if value_list else 0.0,
-                        direction=AreaLoadDir(dir_list[i]) if dir_list else AreaLoadDir.GRAVITY,
-                        csys=csys_list[i] if csys_list else "Global"
-                    ))
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_uniform
+        rows = get_area_load_uniform(model, str(self.no), item_type)
+        return [AreaLoadUniform(**vars(row)) for row in rows]
     
     def delete_load_uniform(
         self,
@@ -1618,31 +1440,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[AreaLoadSurfacePressure]:
         """Get area surface-pressure loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadSurfacePressure(
-                str(self.no), 0, [], [], [], [], [], item_type
-            )
-            if com_data(result, 6) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                faces = com_data(result, 3)
-                values = com_data(result, 4)
-                patterns = com_data(result, 5)
-                
-                for i in range(num_items):
-                    loads.append(AreaLoadSurfacePressure(
-                        area_name=area_names[i] if area_names else str(self.no),
-                        load_pattern=load_pats[i] if load_pats else "",
-                        face=faces[i] if faces else -1,
-                        value=values[i] if values else 0.0,
-                        pattern_name=patterns[i] if patterns else ""
-                    ))
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_surface_pressure
+        rows = get_area_load_surface_pressure(model, str(self.no), item_type)
+        return [AreaLoadSurfacePressure(**vars(row)) for row in rows]
     
     def delete_load_surface_pressure(
         self,
@@ -1691,31 +1491,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[AreaLoadTemperature]:
         """Get area temperature loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadTemperature(
-                str(self.no), 0, [], [], [], [], [], item_type
-            )
-            if com_data(result, 6) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                load_types = com_data(result, 3)
-                values = com_data(result, 4)
-                patterns = com_data(result, 5)
-                
-                for i in range(num_items):
-                    loads.append(AreaLoadTemperature(
-                        area_name=area_names[i] if area_names else str(self.no),
-                        load_pattern=load_pats[i] if load_pats else "",
-                        load_type=AreaTempLoadType(load_types[i]) if load_types else AreaTempLoadType.TEMPERATURE,
-                        value=values[i] if values else 0.0,
-                        pattern_name=patterns[i] if patterns else ""
-                    ))
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_temperature
+        rows = get_area_load_temperature(model, str(self.no), item_type)
+        return [AreaLoadTemperature(**vars(row)) for row in rows]
     
     def delete_load_temperature(
         self,
@@ -1761,29 +1539,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[dict]:
         """Get area pore-pressure loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadPorePressure(
-                str(self.no), 0, [], [], [], [], item_type
-            )
-            if com_data(result, 5) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                values = com_data(result, 3)
-                patterns = com_data(result, 4)
-                
-                for i in range(num_items):
-                    loads.append({
-                        "area_name": area_names[i] if area_names else str(self.no),
-                        "load_pattern": load_pats[i] if load_pats else "",
-                        "value": values[i] if values else 0.0,
-                        "pattern_name": patterns[i] if patterns else ""
-                    })
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_pore_pressure
+        rows = get_area_load_pore_pressure(model, str(self.no), item_type)
+        return [vars(row).copy() for row in rows]
     
     def delete_load_pore_pressure(
         self,
@@ -1831,31 +1589,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[dict]:
         """Get area strain loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadStrain(
-                str(self.no), 0, [], [], [], [], [], item_type
-            )
-            if com_data(result, 6) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                components = com_data(result, 3)
-                values = com_data(result, 4)
-                patterns = com_data(result, 5)
-                
-                for i in range(num_items):
-                    loads.append({
-                        "area_name": area_names[i] if area_names else str(self.no),
-                        "load_pattern": load_pats[i] if load_pats else "",
-                        "component": AreaStrainComponent(components[i]) if components else AreaStrainComponent.STRAIN_11,
-                        "value": values[i] if values else 0.0,
-                        "pattern_name": patterns[i] if patterns else ""
-                    })
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_strain
+        rows = get_area_load_strain(model, str(self.no), item_type)
+        return [vars(row).copy() for row in rows]
     
     def delete_load_strain(
         self,
@@ -1900,27 +1636,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[dict]:
         """Get area rotation loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadRotate(
-                str(self.no), 0, [], [], [], item_type
-            )
-            if com_data(result, 4) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                values = com_data(result, 3)
-                
-                for i in range(num_items):
-                    loads.append({
-                        "area_name": area_names[i] if area_names else str(self.no),
-                        "load_pattern": load_pats[i] if load_pats else "",
-                        "value": values[i] if values else 0.0
-                    })
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_rotate
+        rows = get_area_load_rotate(model, str(self.no), item_type)
+        return [vars(row).copy() for row in rows]
     
     def delete_load_rotate(
         self,
@@ -1971,33 +1689,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[dict]:
         """Get area uniform loads transferred to frame."""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadUniformToFrame(
-                str(self.no), 0, [], [], [], [], [], [], item_type
-            )
-            if com_data(result, 7) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                csys_list = com_data(result, 3)
-                dir_list = com_data(result, 4)
-                value_list = com_data(result, 5)
-                dist_types = com_data(result, 6)
-                
-                for i in range(num_items):
-                    loads.append({
-                        "area_name": area_names[i] if area_names else str(self.no),
-                        "load_pattern": load_pats[i] if load_pats else "",
-                        "value": value_list[i] if value_list else 0.0,
-                        "direction": AreaLoadDir(dir_list[i]) if dir_list else AreaLoadDir.GRAVITY,
-                        "dist_type": AreaDistType(dist_types[i]) if dist_types else AreaDistType.TWO_WAY,
-                        "csys": csys_list[i] if csys_list else "Global"
-                    })
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_uniform_to_frame
+        rows = get_area_load_uniform_to_frame(model, str(self.no), item_type)
+        return [vars(row).copy() for row in rows]
     
     def delete_load_uniform_to_frame(
         self,
@@ -2041,29 +1735,9 @@ class Area:
         item_type: ItemType = ItemType.OBJECT
     ) -> List[dict]:
         """Get area wind-pressure loads"""
-        loads = []
-        try:
-            result = model.AreaObj.GetLoadWindPressure_1(
-                str(self.no), 0, [], [], [], [], item_type
-            )
-            if com_data(result, 5) is not None:
-                num_items = com_data(result, 0, 0)
-                area_names = com_data(result, 1)
-                load_pats = com_data(result, 2)
-                wind_types = com_data(result, 3)
-                cps = com_data(result, 4)
-                
-                for i in range(num_items):
-                    loads.append({
-                        "area_name": area_names[i] if area_names else str(self.no),
-                        "load_pattern": load_pats[i] if load_pats else "",
-                        "wind_pressure_type": AreaWindPressureType(wind_types[i]) if wind_types else AreaWindPressureType.FROM_CP,
-                        "cp": cps[i] if cps else 0.0
-                    })
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/area.py")
-            pass
-        return loads
+        from PySap2000.loads.area_load import get_area_load_wind_pressure
+        rows = get_area_load_wind_pressure(model, str(self.no), item_type)
+        return [vars(row).copy() for row in rows]
     
     def delete_load_wind_pressure(
         self,

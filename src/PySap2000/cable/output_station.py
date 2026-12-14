@@ -13,11 +13,10 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import boolean, com_ret, integer, required_values, valid_numbers
 
 
 from dataclasses import dataclass
-from typing import Optional
 from enum import IntEnum
 from .modifier import CableItemType
 
@@ -86,7 +85,7 @@ def set_cable_output_stations(
     ), context="CableObj.SetOutputStations")
 
 
-def get_cable_output_stations(model, cable_name: str) -> Optional[CableOutputStations]:
+def get_cable_output_stations(model, cable_name: str) -> CableOutputStations:
     """
     Get output-station settings for a cable object.
     
@@ -95,26 +94,16 @@ def get_cable_output_stations(model, cable_name: str) -> Optional[CableOutputSta
         cable_name: Cable object name
     
     Returns:
-        `CableOutputStations`, or `None` if the query fails.
+        `CableOutputStations`.
     
     Example:
         stations = get_cable_output_stations(model, "1")
         if stations:
             print(f"Type: {stations.station_type}, max size: {stations.max_seg_size}")
     """
-    try:
-        result = model.CableObj.GetOutputStations(str(cable_name), 0, 0.0, 0, False, False)
-        station_type = com_data(result, 0)
-        if station_type is not None:
-            return CableOutputStations(
-                cable_name=str(cable_name),
-                station_type=CableOutputStationType(station_type),
-                max_seg_size=com_data(result, 1, 0.0),
-                min_sections=com_data(result, 2, 0),
-                no_output_at_element_ends=com_data(result, 3, False),
-                no_output_at_point_loads=com_data(result, 4, False)
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="cable/output_station.py")
-        pass
-    return None
+    name = str(cable_name)
+    kind, *values = required_values(
+        "CableObj.GetOutputStations", name, lambda: model.CableObj.GetOutputStations(name, 0, 0.0, 0, False, False),
+        integer, valid_numbers, integer, boolean, boolean,
+    )
+    return CableOutputStations(name, CableOutputStationType(kind), *values)

@@ -30,20 +30,32 @@ Usage:
         geometry = cable.get_cable_geometry(model)
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import com_data, com_ret, commit_write, propagate_com_error
-from PySap2000.structure_core._state import fields, guid_state
-
-
-
 import math
 from dataclasses import dataclass, field
-from typing import Optional, List, Union, ClassVar, Tuple
+from typing import ClassVar, List, Optional, Tuple, Union
 
-from PySap2000.cable.enums import CableType
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._names import NameInput, normalize_names
+from PySap2000._loaded import LoadedFields, fresh_read
 from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
+from PySap2000.batch import CreateSkip
+from PySap2000.cable.enums import CableType
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    commit_write,
+    integer,
+    propagate_com_error,
+    read_name_list,
+    required_fields,
+    required_values,
+    valid_columns,
+    valid_name,
+    valid_numbers,
+    vector,
+)
+from PySap2000.contracts import model_operation
+from PySap2000.structure_core._state import fields, guid_state
 
 
 @dataclass
@@ -79,7 +91,7 @@ class CableParameters:
 
 
 @dataclass
-class Cable:
+class Cable(LoadedFields):
     """
     Cable element data object.
 
@@ -159,7 +171,7 @@ class Cable:
                 existing = creation_names(model, self._object_type)
                 if user_name in existing:
                     _log.warning(f"Cable '{user_name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="structure_core/cable.py")
                 pass
@@ -167,43 +179,44 @@ class Cable:
         # Create by coordinates
         if self.start_x is not None and self.end_x is not None:
             invalidate_table_metadata(model)
-            result = model.CableObj.AddByCoord(
+            return creation_write(lambda: model.CableObj.AddByCoord(
                 self.start_x, self.start_y or 0, self.start_z or 0,
                 self.end_x, self.end_y or 0, self.end_z or 0,
                 "",  # Name - returned by SAP2000
                 section,  # PropName
                 user_name,  # UserName
                 self.coordinate_system  # CSys
-            )
-            
-            assigned_name = com_data(result, 0)
-            ret = com_ret(result)
-            if ret == 0 and assigned_name:
-                self.no = assigned_name
-            return ret
+            ), context="CableObj.AddByCoord", assign_to=self)
         
         # Create by point names
         if self.start_point is not None and self.end_point is not None:
             # API: AddByPoint(Point1, Point2, Name, PropName, UserName)
             invalidate_table_metadata(model)
-            result = model.CableObj.AddByPoint(
+            return creation_write(lambda: model.CableObj.AddByPoint(
                 str(self.start_point),  # Point1
                 str(self.end_point),    # Point2
                 "",                      # Name - returned by SAP2000
                 section,                 # PropName
                 user_name                # UserName
-            )
-            
-            assigned_name = com_data(result, 0)
-            ret = com_ret(result)
-            if ret == 0 and assigned_name:
-                self.no = assigned_name
-            return ret
+            ), context="CableObj.AddByPoint", assign_to=self)
         
         from PySap2000.exceptions import CableError
         raise CableError("Cable creation requires points or coordinates")
     
-    def _get(self, model) -> 'Cable':
+    @classmethod
+    @model_operation(read_only=True)
+    def get_basic(cls, model, name: str) -> 'Cable':
+        """Read only connectivity and property assignment, without optional detail or calculations."""
+        return cls(no=name)._get(model, include_details=False)
+
+    @classmethod
+    @model_operation(read_only=True, calculations=("length",))
+    def get_by_name(cls, model, name: str) -> 'Cable':
+        """Read cable connectivity, property, parameters, GUID and chord length."""
+        return cls(no=name)._get(model)
+
+    @fresh_read
+    def _get(self, model, *, include_details: bool = True) -> 'Cable':
         """
         Fetch cable-object data from SAP2000.
         
@@ -212,23 +225,15 @@ class Cable:
         """
         no_str = str(self.no)
         
-        # Get endpoints
-        # API: GetPoints(Name, Point1, Point2) -> (Point1, Point2, ret)
-        result = model.CableObj.GetPoints(no_str)
-        self.start_point = com_data(result, 0)
-        self.end_point = com_data(result, 1)
-        ret = com_ret(result)
-        
-        if ret != 0:
-            from PySap2000.exceptions import CableError
-            raise CableError(f"Failed to get endpoints for Cable '{no_str}', ret={ret}")
-        
-        # Get section
-        result = model.CableObj.GetProperty(no_str)
-        section = com_data(result, 0)
-        if section is not None:
-            self.section = section
-        
+        start, end = required_fields("CableObj.GetPoints", no_str, lambda: model.CableObj.GetPoints(no_str),
+                                     2, validate=lambda a, b: valid_name(a) and valid_name(b))
+        section, = required_fields("CableObj.GetProperty", no_str, lambda: model.CableObj.GetProperty(no_str),
+                                   1, validate=valid_name)
+        self.start_point, self.end_point, self.section = start, end, section
+        self._mark_loaded("start_point", "end_point", "section")
+
+        if not include_details:
+            return self
         # Get cable data
         self._get_cable_data(model)
         
@@ -249,46 +254,24 @@ class Cable:
         Returns: (CableType, NumSegs, Weight, ProjectedLoad, UseDeformedGeom, 
                ModelUsingFrames, Parameter[], ret)
         """
-        try:
-            result = model.CableObj.GetCableData(str(self.no))
-            if com_data(result, 0) is not None:
-                self.cable_type = CableType(com_data(result, 0))
-                self.num_segs = com_data(result, 1)
-                self.added_weight = com_data(result, 2)
-                self.projected_load = com_data(result, 3)
-                self.use_deformed_geom = com_data(result, 4)
-                self.model_using_frames = com_data(result, 5)
-                
-                # Parse parameter array
-                params = com_data(result, 6)
-                if params and len(params) >= 11:
-                    self.parameters = CableParameters(
-                        tension_i_end=params[0],
-                        tension_j_end=params[1],
-                        horizontal_tension=params[2],
-                        max_deformed_sag=params[3],
-                        deformed_low_point_sag=params[4],
-                        deformed_length=params[5],
-                        deformed_relative_length=params[6],
-                        max_undeformed_sag=params[7],
-                        undeformed_low_point_sag=params[8],
-                        undeformed_length=params[9],
-                        undeformed_relative_length=params[10]
-                    )
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/cable.py")
-            pass
+        name = str(self.no)
+        kind, segments, weight, load, deformed, frames, params = required_values(
+            "CableObj.GetCableData", name, lambda: model.CableObj.GetCableData(name),
+            integer, integer, valid_numbers, valid_numbers, boolean, boolean, vector(11),
+        )
+        self.cable_type = CableType(kind)
+        self.num_segs, self.added_weight, self.projected_load = segments, weight, load
+        self.use_deformed_geom, self.model_using_frames = deformed, frames
+        self.parameters = CableParameters(*params)
+        self._forget_loaded("cable_value")
+        self._mark_loaded("cable_type", "num_segs", "added_weight", "projected_load",
+                          "use_deformed_geom", "model_using_frames", "parameters")
     
     def _get_guid(self, model):
         """Get GUID"""
-        try:
-            result = model.CableObj.GetGUID(str(self.no))
-            guid = com_data(result, 0)
-            if guid is not None:
-                self.guid = guid
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/cable.py")
-            pass
+        name = str(self.no)
+        self.guid, = required_values("CableObj.GetGUID", name, lambda: model.CableObj.GetGUID(name), valid_name)
+        self._mark_loaded("guid")
     
     def _calculate_length(self, model):
         """Compute cable length."""
@@ -300,9 +283,11 @@ class Cable:
                 math.sqrt((p2.x - p1.x)**2 + (p2.y - p1.y)**2 + (p2.z - p1.z)**2),
                 3
             )
+            self._mark_loaded("length")
         except Exception as _com_exc:
             propagate_com_error(_com_exc, context="structure_core/cable.py")
             self.length = None
+            self._forget_loaded("length")
     
     @classmethod
     def _get_all(cls, model, nos: List = None) -> List['Cable']:
@@ -310,16 +295,10 @@ class Cable:
         if nos is None:
             nos = cls.get_name_list(model)
         
-        cables = []
-        for no in nos:
-            cable = cls(no=no)
-            cable._get(model)
-            cables.append(cable)
-        
-        return cables
+        return [cls.get_by_name(model, no) for no in normalize_names(nos)]
 
     @classmethod
-    def get_all(cls, model, names: List[str] = None) -> List['Cable']:
+    def get_all(cls, model, names: Optional[NameInput] = None) -> List['Cable']:
         """Get all cable objects or a filtered cable subset."""
         return cls._get_all(model, names)
     
@@ -377,28 +356,20 @@ class Cable:
         return model.CableObj.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """
         Get all cable-object names
         
         API: GetNameList() -> (NumberNames, MyName[], ret)
         """
-        result = model.CableObj.GetNameList(0, [])
-        count = com_data(result, 0, 0)
-        names = com_data(result, 1)
-        if count > 0 and names:
-            return list(names)
-        return []
+        return read_name_list(model, "CableObj")
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_section_name_list(model) -> List[str]:
         """Get all cable section names."""
-        result = model.PropCable.GetNameList(0, [])
-        count = com_data(result, 0, 0)
-        names = com_data(result, 1)
-        if count > 0 and names:
-            return list(names)
-        return []
+        return read_name_list(model, "PropCable")
     
     # ==================== Instance methods ====================
     
@@ -482,37 +453,18 @@ class Cable:
         self._get_cable_data(model)
         return self.parameters
     
-    def get_cable_geometry(
-        self, 
-        model, 
-        csys: str = "Global"
-    ) -> Optional[CableGeometry]:
-        """
-        Get cable geometry data
-        
-        API: GetCableGeometry(Name, NumberPoints, x[], y[], z[], 
-                              Sag[], Dist[], RD[], CSys) -> Long
-        
-        Args:
-            model: SapModel object
-            csys: Coordinate-system name
-            
-        Returns:
-            `CableGeometry` object
-        """
-        try:
-            result = model.CableObj.GetCableGeometry(str(self.no), csys)
-            if com_data(result, 0) is not None:
-                return CableGeometry(
-                    number_points=com_data(result, 0, 0),
-                    x=tuple(com_data(result, 1, ())),
-                    y=tuple(com_data(result, 2, ())),
-                    z=tuple(com_data(result, 3, ())),
-                    sag=tuple(com_data(result, 4, ())),
-                    distance=tuple(com_data(result, 5, ())),
-                    relative_distance=tuple(com_data(result, 6, ()))
-                )
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/cable.py")
-            pass
-        return None
+    @model_operation(read_only=True)
+    def get_cable_geometry(self, model, csys: str = "Global") -> CableGeometry:
+        """Read all cable geometry arrays atomically in the requested coordinate system."""
+        name = str(self.no)
+        count, *columns = required_fields(
+            "CableObj.GetCableGeometry", name,
+            lambda: model.CableObj.GetCableGeometry(name, 0, [], [], [], [], [], [], csys),
+            7,
+            validate=lambda n, *arrays: valid_columns(n, *arrays) and all(
+                values is None or valid_numbers(*values)
+                for values in arrays
+            ),
+        )
+        x, y, z, sag, distance, relative = (tuple(values or ()) for values in columns)
+        return CableGeometry(count, x, y, z, sag, distance, relative)

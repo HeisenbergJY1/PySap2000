@@ -7,10 +7,10 @@ Wraps SAP2000 `AreaObj` modifier APIs.
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_values, vector
 
 
-from typing import Optional, List, Tuple
+from typing import List, Tuple
 
 from .enums import ItemType
 from .data_classes import AreaModifierData
@@ -100,7 +100,7 @@ def set_area_modifiers_data(
 def get_area_modifiers(
     model,
     area_name: str
-) -> Optional[AreaModifierData]:
+) -> AreaModifierData:
     """
     Get area modifiers as a structured data object.
     
@@ -109,23 +109,20 @@ def get_area_modifiers(
         area_name: Area object name
         
     Returns:
-        `AreaModifierData`, or `None` if the query fails.
+        `AreaModifierData`.
         
     Example:
         data = get_area_modifiers(model, "1")
         if data:
             print(f"Bending stiffness m11: {data.m11}")
     """
-    modifiers = get_area_modifiers_tuple(model, area_name)
-    if modifiers:
-        return AreaModifierData.from_list(list(modifiers))
-    return None
+    return AreaModifierData.from_list(list(get_area_modifiers_tuple(model, area_name)))
 
 
 def get_area_modifiers_tuple(
     model,
     area_name: str
-) -> Optional[Tuple[float, ...]]:
+) -> Tuple[float, ...]:
     """
     Get area modifiers as a tuple.
     
@@ -134,7 +131,7 @@ def get_area_modifiers_tuple(
         area_name: Area object name
         
     Returns:
-        Tuple of 10 modifier values, or `None` if the query fails.
+        Tuple of 10 modifier values.
         
     Example:
         modifiers = get_area_modifiers_tuple(model, "1")
@@ -142,16 +139,10 @@ def get_area_modifiers_tuple(
             print(f"Membrane stiffness f11: {modifiers[0]}")
             print(f"Bending stiffness m11: {modifiers[3]}")
     """
-    try:
-        result = model.AreaObj.GetModifiers(str(area_name), [])
-        modifiers = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and modifiers:
-            return tuple(modifiers)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/modifier.py")
-        pass
-    return None
+    name = str(area_name)
+    values, = required_values("AreaObj.GetModifiers", name,
+                              lambda: model.AreaObj.GetModifiers(name, [0.0] * 10), vector(10))
+    return tuple(values)
 
 
 def delete_area_modifiers(

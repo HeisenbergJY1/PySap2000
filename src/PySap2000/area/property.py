@@ -19,9 +19,8 @@ Usage:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import com_ret, required_fields, valid_numbers
 
-from typing import Optional
 from .enums import ItemType
 
 
@@ -79,8 +78,10 @@ def get_area_property(model, area_name: str) -> str:
         prop_name = get_area_property(model, "1")
         print(f"Property of area 1: {prop_name}")
     """
-    result = model.AreaObj.GetProperty(str(area_name))
-    return com_data(result, 0, "") or ""
+    return required_fields(
+        "AreaObj.GetProperty", str(area_name), lambda: model.AreaObj.GetProperty(str(area_name)), 1,
+        validate=lambda value: isinstance(value, str),
+    )[0]
 
 
 def get_area_property_type(model, area_name: str) -> int:
@@ -105,7 +106,10 @@ def get_area_property_type(model, area_name: str) -> int:
     property_name = get_area_property(model, area_name)
     if not isinstance(property_name, str) or not property_name:
         return 0
-    return com_data(model.PropArea.GetTypeOAPI(property_name), 0, 0)
+    return required_fields(
+        "PropArea.GetTypeOAPI", property_name, lambda: model.PropArea.GetTypeOAPI(property_name), 1,
+        validate=lambda value: type(value) is int and value > 0,
+    )[0]
 
 
 def set_area_material_overwrite(
@@ -160,8 +164,10 @@ def get_area_material_overwrite(model, area_name: str) -> str:
         else:
             print("Using the property material")
     """
-    result = model.AreaObj.GetMaterialOverwrite(str(area_name))
-    return com_data(result, 0, "") or ""
+    return required_fields(
+        "AreaObj.GetMaterialOverwrite", str(area_name), lambda: model.AreaObj.GetMaterialOverwrite(str(area_name)), 1,
+        validate=lambda value: isinstance(value, str),
+    )[0]
 
 
 def set_area_material_temperature(
@@ -212,5 +218,7 @@ def get_area_material_temperature(model, area_name: str) -> tuple:
         temp, pattern = get_area_material_temperature(model, "1")
         print(f"Temperature: {temp}, pattern: {pattern}")
     """
-    result = model.AreaObj.GetMatTemp(str(area_name))
-    return (com_data(result, 0, 0.0), com_data(result, 1, "") or "")
+    return required_fields(
+        "AreaObj.GetMatTemp", str(area_name), lambda: model.AreaObj.GetMatTemp(str(area_name)), 2,
+        validate=lambda t, pattern: valid_numbers(t) and isinstance(pattern, str),
+    )

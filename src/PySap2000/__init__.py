@@ -6,42 +6,13 @@ The package follows a design inspired by `dlubal.api`.
 
 Usage:
     from PySap2000 import Application
-    from PySap2000.structure_core import Point, Frame, Material
-    from PySap2000.point import set_point_support, PointSupportType
-    from PySap2000.loads import set_point_load_force
-    from PySap2000.loading import LoadPattern, LoadCombination
-    from PySap2000.results import get_joint_displ, deselect_all_cases_and_combos
-    from PySap2000.global_parameters import Units, UnitSystem, ModelSettings
-    from PySap2000.design import set_steel_code, start_steel_design, SteelDesignCode
-    
-    # Connect to SAP2000
+    from PySap2000.structure_core import Frame
+    from PySap2000.global_parameters import Units, UnitSystem
+
+    # Connect to a running SAP2000 instance and read its frame inventory.
     with Application() as app:
-        # Set units
         Units.set_present_units(app.model, UnitSystem.KN_M_C)
-        
-        # Create points
-        app.create_object(Point(no=1, x=0, y=0, z=0))
-        app.create_object(Point(no=2, x=10, y=0, z=0))
-        
-        # Create a frame
-        app.create_object(Frame(no=1, start_point=1, end_point=2, section="W14X30"))
-        
-        # Add supports
-        set_point_support(app.model, "1", PointSupportType.FIXED)
-        
-        # Add loads
-        set_point_load_force(app.model, "2", "DEAD", fz=-10)
-        
-        # Run analysis
-        app.calculate()
-        
-        # Steel design
-        set_steel_code(app.model, SteelDesignCode.AISC_360_16)
-        start_steel_design(app.model)
-        
-        # Get results
-        deselect_all_cases_and_combos(app.model)
-        displ = get_joint_displ(app.model, "2")
+        frames = Frame.get_all(app.model, include_length=False)
 
 Author: JIANGYAO-AISA
 Version: 3.0.0rc1
@@ -51,7 +22,9 @@ __version__ = "3.0.0rc1"
 __author__ = "JIANGYAO-AISA"
 
 # Core class
-from .batch import BatchItemResult, BatchResult
+from ._operations import OperationResult
+from .batch import BatchItemResult, BatchResult, CreateSkip
+from .contracts import OperationContract, get_operation_contract
 
 # Exceptions
 from .exceptions import (
@@ -92,6 +65,10 @@ __all__ = [
     'Application',
     'BatchItemResult',
     'BatchResult',
+    'OperationResult',
+    'CreateSkip',
+    'OperationContract',
+    'get_operation_contract',
     
     # Configuration and logging
     'config',

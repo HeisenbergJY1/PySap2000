@@ -16,7 +16,16 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import (
+    com_ret,
+    integer,
+    required_fields,
+    required_names,
+    required_scalar,
+    required_values,
+    valid_columns,
+    valid_numbers,
+)
 
 from typing import List, Tuple
 from enum import IntEnum
@@ -82,13 +91,8 @@ def get_func_count(model, func_type: FuncType = None) -> int:
     Returns:
         Function count.
     """
-    if func_type is None:
-        result = model.Func.Count()
-    else:
-        result = model.Func.Count(int(func_type))
-    
-    count = com_data(result, 0)
-    return count if count is not None else result
+    call = (lambda: model.Func.Count()) if func_type is None else (lambda: model.Func.Count(int(func_type)))
+    return required_scalar("Func.Count", "functions", call, lambda value: type(value) is int and value >= 0)
 
 
 def delete_func(model, name: str) -> int:
@@ -118,15 +122,8 @@ def get_func_name_list(model, func_type: FuncType = None) -> List[str]:
     Returns:
         List of function names.
     """
-    if func_type is None:
-        result = model.Func.GetNameList(0, [])
-    else:
-        result = model.Func.GetNameList(0, [], int(func_type))
-    
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    call = (lambda: model.Func.GetNameList(0, [])) if func_type is None else (lambda: model.Func.GetNameList(0, [], int(func_type)))
+    return required_names("Func.GetNameList", "functions", call)
 
 
 def get_func_type(model, name: str) -> FuncType:
@@ -140,11 +137,10 @@ def get_func_type(model, name: str) -> FuncType:
     Returns:
         `FuncType`.
     """
-    result = model.Func.GetTypeOAPI(name, 0, 0)
-    type_val = com_data(result, 0)
-    if type_val is not None:
-        return FuncType(type_val)
-    return FuncType.TIME_HISTORY
+    value, _add_type = required_values("Func.GetTypeOAPI", name,
+        lambda: model.Func.GetTypeOAPI(name, 0, 0),
+        lambda v: type(v) is int and v in set(FuncType), integer)
+    return FuncType(value)
 
 
 def get_func_values(model, name: str) -> Tuple[List[float], List[float]]:
@@ -158,15 +154,7 @@ def get_func_values(model, name: str) -> Tuple[List[float], List[float]]:
     Returns:
         Tuple `(x_values, y_values)`.
     """
-    result = model.Func.GetValues(name, 0, [], [])
-    num = com_data(result, 0, 0)
-    x_values = com_data(result, 1)
-    y_values = com_data(result, 2)
-    ret = com_ret(result)
-    
-    if ret == 0 and num > 0:
-        return (
-            list(x_values) if x_values else [],
-            list(y_values) if y_values else []
-        )
-    return ([], [])
+    count, x, y = required_fields("Func.GetValues", name,
+        lambda: model.Func.GetValues(name, 0, [], []), 3,
+        validate=lambda n, xs, ys: valid_columns(n, xs, ys) and valid_numbers(*(xs or ())) and valid_numbers(*(ys or ())))
+    return list(x or ()), list(y or ())

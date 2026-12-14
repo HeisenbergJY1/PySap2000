@@ -29,17 +29,26 @@ Usage:
     )
 """
 
-from PySap2000.com_helper import com_data, com_ret, commit_write, propagate_com_error
-from PySap2000.structure_core._state import fields
-
-
-
 import uuid
 from dataclasses import dataclass
-from typing import Optional, List, Tuple, ClassVar
 from enum import IntEnum
-from PySap2000._mutation import invalidate_table_metadata
+from typing import ClassVar, List, Optional, Tuple
+
 from PySap2000._creation import invalidate_creation_names
+from PySap2000._loaded import LoadedFields, fresh_read
+from PySap2000._mutation import invalidate_table_metadata
+from PySap2000._quantities import material_densities
+from PySap2000.com_helper import (
+    com_ret,
+    commit_write,
+    read_name_list,
+    required_fields,
+    required_values,
+    valid_name,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
+from PySap2000.exceptions import COMError
 
 
 class MaterialType(IntEnum):
@@ -99,7 +108,7 @@ class MaterialDamping:
 
 
 @dataclass
-class Material:
+class Material(LoadedFields):
     """
     Material property object mapping to SAP2000 `PropMaterial`.
     
@@ -142,10 +151,12 @@ class Material:
     
     # Class metadata
     _object_type: ClassVar[str] = "PropMaterial"
+    _identity_field = "name"
 
     # ==================== Public Methods ====================
     
     @classmethod
+    @model_operation(read_only=True)
     def get_by_name(cls, model, name: str) -> 'Material':
         """
         Fetch a material by name.
@@ -166,6 +177,7 @@ class Material:
         return material
     
     @classmethod
+    @model_operation(read_only=True)
     def get_all(cls, model) -> List['Material']:
         """
         Fetch all materials.
@@ -181,17 +193,8 @@ class Material:
             for m in materials:
                 print(f"{m.name}: E={m.e}")
         """
-        names = cls.get_name_list(model)
-        materials = []
-        for name in names:
-            try:
-                material = cls.get_by_name(model, name)
-                materials.append(material)
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="structure_core/material.py")
-                pass
-        return materials
-    
+        return [cls.get_by_name(model, name) for name in cls.get_name_list(model)]
+
     @staticmethod
     def get_count(model, mat_type: Optional[MaterialType] = None) -> int:
         """
@@ -216,6 +219,7 @@ class Material:
         return model.PropMaterial.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model, mat_type: Optional[MaterialType] = None) -> List[str]:
         """
         Return the list of material names.
@@ -235,11 +239,8 @@ class Material:
             concrete_names = Material.get_name_list(model, MaterialType.CONCRETE)
         """
         if mat_type is not None:
-            result = model.PropMaterial.GetNameList(0, [], mat_type.value)
-        else:
-            result = model.PropMaterial.GetNameList(0, [])
-        
-        return list(com_data(result, 1, []))
+            return read_name_list(model, "PropMaterial", mat_type.value)
+        return read_name_list(model, "PropMaterial")
     
     @staticmethod
     def add_from_library(
@@ -271,16 +272,17 @@ class Material:
             )
         """
         invalidate_table_metadata(model)
-        result = model.PropMaterial.AddMaterial(
-            "",  # Name - returned by SAP2000
-            mat_type.value,
-            region,
-            standard,
-            grade,
-            user_name
-        )
-        
-        return com_data(result, 0, "")
+        invalidate_creation_names(model)
+        try:
+            return required_values(
+                "PropMaterial.AddMaterial", user_name,
+                lambda: model.PropMaterial.AddMaterial("", mat_type.value, region, standard, grade, user_name),
+                valid_name,
+            )[0]
+        except COMError as exc:
+            exc.details.update(retryable=False, side_effects_possible=True,
+                               write_completed=True if exc.details.get("native_return_code") == 0 else "unknown")
+            raise
 
     def set_weight(self, model, weight: float) -> int:
         """
@@ -293,12 +295,14 @@ class Material:
         Returns:
             `0` on success, nonzero on failure
         """
-        api = model.PropMaterial
-        name = self.name
-        invalidate_table_metadata(model)
-        return commit_write(self, lambda: model.PropMaterial.SetWeightAndMass(self.name, WeightMassOption.WEIGHT, weight),
-                            lambda: fields(api.GetWeightAndMass(name), ("w", "m"), "GetWeightAndMass"), context="PropMaterial.SetWeightAndMass")
-    
+        if not valid_numbers(weight) or weight < 0:
+            raise ValueError("Density must be finite and nonnegative")
+        return self._commit_properties(
+            model, "SetWeightAndMass", (WeightMassOption.WEIGHT, weight),
+            lambda: dict(zip(("w", "m"), material_densities(model, self.name))),
+            {"w": weight},
+        )
+
     def set_mass(self, model, mass: float) -> int:
         """
         Set mass density
@@ -310,12 +314,14 @@ class Material:
         Returns:
             `0` on success, nonzero on failure
         """
-        api = model.PropMaterial
-        name = self.name
-        invalidate_table_metadata(model)
-        return commit_write(self, lambda: model.PropMaterial.SetWeightAndMass(self.name, WeightMassOption.MASS, mass),
-                            lambda: fields(api.GetWeightAndMass(name), ("w", "m"), "GetWeightAndMass"), context="PropMaterial.SetWeightAndMass")
-    
+        if not valid_numbers(mass) or mass < 0:
+            raise ValueError("Density must be finite and nonnegative")
+        return self._commit_properties(
+            model, "SetWeightAndMass", (WeightMassOption.MASS, mass),
+            lambda: dict(zip(("w", "m"), material_densities(model, self.name))),
+            {"m": mass},
+        )
+
     def set_isotropic(self, model, e: float, u: float, a: float = 0.0) -> int:
         """
         Set isotropic mechanical properties
@@ -329,12 +335,40 @@ class Material:
         Returns:
             `0` on success, nonzero on failure
         """
-        api = model.PropMaterial
-        name = self.name
+        if not valid_numbers(e, u, a) or e <= 0 or not -1 < u < .5:
+            raise ValueError("Invalid isotropic properties")
+
+        def refresh():
+            values = required_fields("PropMaterial.GetMPIsotropic", self.name,
+                                     lambda: model.PropMaterial.GetMPIsotropic(self.name), 4,
+                                     validate=valid_numbers)
+            return dict(zip(("e", "u", "a", "g"), values), symmetry_type=MaterialSymmetryType.ISOTROPIC)
+
+        return self._commit_properties(model, "SetMPIsotropic", (e, u, a), refresh, {"e": e, "u": u, "a": a})
+
+    def _set_uniaxial(self, model, e, a):
+        def refresh():
+            values = required_fields("PropMaterial.GetMPUniaxial", self.name,
+                                     lambda: model.PropMaterial.GetMPUniaxial(self.name), 2,
+                                     validate=valid_numbers)
+            return dict(zip(("e", "a"), values), symmetry_type=MaterialSymmetryType.UNIAXIAL)
+
+        return self._commit_properties(model, "SetMPUniaxial", (e, a), refresh, {"e": e, "a": a})
+
+    def _commit_properties(self, model, method, args, refresh, expected):
         invalidate_table_metadata(model)
-        return commit_write(self, lambda: model.PropMaterial.SetMPIsotropic(self.name, e, u, a),
-                            lambda: {**fields(api.GetMPIsotropic(name), ("e", "u", "a", "g"), "GetMPIsotropic"), "symmetry_type": MaterialSymmetryType.ISOTROPIC}, context="PropMaterial.SetMPIsotropic")
-    
+        state = {}
+
+        def readback():
+            state.update(refresh())
+            return state
+
+        ret = commit_write(self, lambda: getattr(model.PropMaterial, method)(self.name, *args),
+                           readback, context="PropMaterial." + method, expected=expected)
+        if state:
+            self.__dict__.setdefault("_material_baseline", {}).update(state)
+        return ret
+
     def change_name(self, model, new_name: str) -> int:
         """
         Change material name
@@ -364,20 +398,10 @@ class Material:
         Returns:
             `MaterialDamping` data object
         """
-        result = model.PropMaterial.GetDamping(self.name, temp)
-        
-        modal_ratio = com_data(result, 0)
-        if modal_ratio is not None:
-            return MaterialDamping(
-                name=self.name,
-                modal_ratio=com_data(result, 0, 0.0),
-                viscous_mass_coeff=com_data(result, 1, 0.0),
-                viscous_stiff_coeff=com_data(result, 2, 0.0),
-                hysteretic_mass_coeff=com_data(result, 3, 0.0),
-                hysteretic_stiff_coeff=com_data(result, 4, 0.0)
-            )
-        
-        return MaterialDamping(name=self.name)
+        values = required_values("PropMaterial.GetDamping", self.name,
+                                 lambda: model.PropMaterial.GetDamping(self.name, 0.0, 0.0, 0.0, 0.0, 0.0, temp),
+                                 *([valid_numbers] * 5))
+        return MaterialDamping(self.name, *values)
     
     def set_damping(
         self,
@@ -417,53 +441,31 @@ class Material:
 
     # ==================== Internal methods ====================
     
+    @fresh_read
     def _get(self, model) -> 'Material':
         """Fetch material data from SAP2000"""
-        # 1. Get type
-        result = model.PropMaterial.GetTypeOAPI(self.name)
-        
-        mat_type = com_data(result, 0)
-        sym_type = com_data(result, 1)
-        ret = com_ret(result)
-        
-        if mat_type is None:
-            from PySap2000.exceptions import MaterialError
-            raise MaterialError(f"Failed to get material {self.name} type")
-        
-        if ret != 0:
-            from PySap2000.exceptions import MaterialError
-            raise MaterialError(f"Material {self.name} does not exist")
-        
-        # Set type
-        try:
-            self.type = MaterialType(mat_type)
-        except ValueError:
-            self.type = MaterialType.NO_DESIGN
-        
-        try:
-            self.symmetry_type = MaterialSymmetryType(sym_type)
-        except ValueError:
-            self.symmetry_type = MaterialSymmetryType.ISOTROPIC
-        
-        # 2. Get mechanical properties by symmetry type
-        if self.symmetry_type == MaterialSymmetryType.ISOTROPIC:
-            result = model.PropMaterial.GetMPIsotropic(self.name)
-            self.e = com_data(result, 0, 0.0)
-            self.u = com_data(result, 1, 0.0)
-            self.a = com_data(result, 2, 0.0)
-            self.g = com_data(result, 3, 0.0)
-        elif self.symmetry_type == MaterialSymmetryType.UNIAXIAL:
-            result = model.PropMaterial.GetMPUniaxial(self.name)
-            self.e = com_data(result, 0, 0.0)
-            self.a = com_data(result, 1, 0.0)
-            self.u = 0
-            self.g = 0
-        
-        # 3. Get weight and mass density
-        result = model.PropMaterial.GetWeightAndMass(self.name)
-        self.w = com_data(result, 0, 0.0)
-        self.m = com_data(result, 1, 0.0)
-        
+        api = model.PropMaterial
+        kind, symmetry = required_fields(
+            "PropMaterial.GetTypeOAPI", self.name, lambda: api.GetTypeOAPI(self.name), 2,
+            validate=lambda *values: all(type(v) is int for v in values)
+            and values[0] in MaterialType._value2member_map_ and values[1] in MaterialSymmetryType._value2member_map_,
+        )
+        state = dict(type=MaterialType(kind), symmetry_type=MaterialSymmetryType(symmetry))
+        if symmetry == MaterialSymmetryType.ISOTROPIC:
+            values = required_fields("PropMaterial.GetMPIsotropic", self.name,
+                                     lambda: api.GetMPIsotropic(self.name), 4, validate=valid_numbers)
+            state.update(zip(("e", "u", "a", "g"), values))
+        elif symmetry == MaterialSymmetryType.UNIAXIAL:
+            e, a = required_fields("PropMaterial.GetMPUniaxial", self.name,
+                                   lambda: api.GetMPUniaxial(self.name), 2, validate=valid_numbers)
+            state.update(e=e, a=a)
+        state["w"], state["m"] = material_densities(model, self.name)
+        self._mark_loaded(*state)
+        if symmetry == MaterialSymmetryType.UNIAXIAL:
+            # Preserve legacy placeholders without reporting them as model values.
+            state.update(u=0, g=0)
+        vars(self).update(state)
+        self._material_baseline = state.copy()
         return self
     
     def _create(self, model) -> int:
@@ -475,16 +477,37 @@ class Material:
             validate_coordinate(getattr(self, key), key)
         if self.symmetry_type == MaterialSymmetryType.ISOTROPIC and not -1 < self.u < 0.5:
             raise ValueError("u must be between -1 and 0.5, exclusive")
+        if self.w and self.m:
+            raise ValueError("Specify only one of w or m")
         if self.w < 0 or self.m < 0:
             raise ValueError("Material densities must be nonnegative")
         if self.symmetry_type not in (MaterialSymmetryType.ISOTROPIC, MaterialSymmetryType.UNIAXIAL):
             raise ValueError("Material creation supports isotropic or uniaxial properties")
-        from PySap2000.com_helper import run_write_steps
+        from PySap2000.com_helper import run_write_steps, verify_write_readback
         invalidate_table_metadata(model)
         steps = [("SetMaterial", lambda: model.PropMaterial.SetMaterial(
             self.name, self.type.value, self.color, self.notes, self.guid or ""))]
         steps.extend(self._property_write_steps(model))
-        return run_write_steps(steps, context=f"Material({self.name}).create")
+        code = run_write_steps(steps, context=f"Material({self.name}).create", create_interface="PropMaterial")
+        if code:
+            return code
+
+        # Only compare the physical values sent to SAP2000. Omitted density
+        # uses the native default; shear modulus is derived, not requested.
+        expected = dict(type=self.type, symmetry_type=self.symmetry_type, e=self.e, a=self.a)
+        if self.symmetry_type == MaterialSymmetryType.ISOTROPIC:
+            expected["u"] = self.u
+        if self.w or self.m:
+            expected.update({"w": self.w} if self.w else {"m": self.m})
+
+        def readback():
+            current = Material.get_by_name(model, self.name)
+            return {k: getattr(current, k) for k in expected}
+
+        verify_write_readback(readback, operation="Material.create", object_name=self.name,
+                              verification_operation="Material.get_by_name", object_type="Material",
+                              expected=expected, absolute_tolerance=0.0)
+        return 0
 
     def _property_write_steps(self, model):
         steps = []
@@ -504,23 +527,10 @@ class Material:
         invalidate_creation_names(model)
         return com_ret(model.PropMaterial.Delete(self.name), context="PropMaterial.Delete")
     
-    def _update(self, model) -> int:
-        """
-        Update properties of an existing material.
-
-        Updates only mechanical and physical properties; it does not create a
-        new material. Raises `MaterialError` if the material does not exist.
-        """
-        existing = self.get_name_list(model)
-        if self.name not in existing:
-            from PySap2000.exceptions import MaterialError
-            raise MaterialError(
-                f"Material '{self.name}' does not exist and cannot be updated. Use `_create` to create it first."
-            )
-        
-        from PySap2000.com_helper import run_write_steps
-        invalidate_table_metadata(model)
-        return run_write_steps(self._property_write_steps(model), context=f"Material({self.name}).update")
+    def _update(self, model, *, fields=None) -> int:
+        """Patch requested fields, preserving other stored values including zero."""
+        from .._operations import update_result
+        return update_result(model, self, fields=fields, verify=True).return_code
 
     # ==================== Convenience properties ====================
     

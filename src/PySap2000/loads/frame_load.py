@@ -14,11 +14,12 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, required_rows, valid_name, valid_numbers
+from ._validation import integer
 
 
 from dataclasses import dataclass
-from typing import List, Tuple
+from typing import List
 from enum import IntEnum
 
 
@@ -74,7 +75,7 @@ class FrameLoadDistributedData:
     val1: float = 0.0
     val2: float = 0.0
     csys: str = "Global"
-    rel_dist: bool = True
+    rel_dist: bool = False  # GetLoad* returns absolute Dist columns, not the input mode.
 
 
 @dataclass
@@ -87,7 +88,7 @@ class FrameLoadPointData:
     dist: float = 0.5
     value: float = 0.0
     csys: str = "Global"
-    rel_dist: bool = True
+    rel_dist: bool = False  # GetLoad* returns absolute Dist columns, not the input mode.
 
 
 # ==================== Distributed load functions ====================
@@ -169,42 +170,29 @@ def get_frame_load_distributed(
         for load in loads:
             print(f"{load.load_pattern}: {load.val1} - {load.val2}")
     """
-    loads = []
-    try:
-        result = model.FrameObj.GetLoadDistributed(
+    return required_rows(
+        "FrameObj.GetLoadDistributed",
+        str(frame_name),
+        lambda: model.FrameObj.GetLoadDistributed(
             str(frame_name), 0, [], [], [], [], [], [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            frame_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            my_types = com_data(result, 3)
-            csys_list = com_data(result, 4)
-            dirs = com_data(result, 5)
-            rd1_list = com_data(result, 6)
-            rd2_list = com_data(result, 7)
-            dist1_list = com_data(result, 8)
-            dist2_list = com_data(result, 9)
-            val1_list = com_data(result, 10)
-            val2_list = com_data(result, 11)
-            
-            for i in range(num_items):
-                loads.append(FrameLoadDistributedData(
-                    frame_name=frame_names[i] if frame_names else str(frame_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    load_type=my_types[i] if my_types else 1,
-                    direction=dirs[i] if dirs else 10,
-                    dist1=dist1_list[i] if dist1_list else 0.0,
-                    dist2=dist2_list[i] if dist2_list else 1.0,
-                    val1=val1_list[i] if val1_list else 0.0,
-                    val2=val2_list[i] if val2_list else 0.0,
-                    csys=csys_list[i] if csys_list else "Global",
-                    rel_dist=rd1_list[i] < 1.1 if rd1_list else True
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/frame_load.py")
-        pass
-    return loads
+        ),
+        (
+            valid_name, valid_name, integer, valid_name, integer,
+            valid_numbers, valid_numbers, valid_numbers, valid_numbers, valid_numbers, valid_numbers,
+        ),
+        lambda name, pattern, kind, csys, direction, rd1, rd2, dist1, dist2, v1, v2: FrameLoadDistributedData(
+            frame_name=name,
+            load_pattern=pattern,
+            load_type=kind,
+            csys=csys,
+            direction=direction,
+            dist1=dist1,
+            dist2=dist2,
+            val1=v1,
+            val2=v2,
+            rel_dist=False,
+        ),
+    )
 
 
 def delete_frame_load_distributed(
@@ -293,37 +281,24 @@ def get_frame_load_point(
     Returns:
         List of `FrameLoadPointData` objects
     """
-    loads = []
-    try:
-        result = model.FrameObj.GetLoadPoint(
+    return required_rows(
+        "FrameObj.GetLoadPoint",
+        str(frame_name),
+        lambda: model.FrameObj.GetLoadPoint(
             str(frame_name), 0, [], [], [], [], [], [], [], [], int(item_type)
-        )
-        num_items = com_data(result, 0, 0)
-        if num_items > 0:
-            frame_names = com_data(result, 1)
-            load_pats = com_data(result, 2)
-            my_types = com_data(result, 3)
-            csys_list = com_data(result, 4)
-            dirs = com_data(result, 5)
-            rel_dists = com_data(result, 6)
-            dists = com_data(result, 7)
-            vals = com_data(result, 8)
-            
-            for i in range(num_items):
-                loads.append(FrameLoadPointData(
-                    frame_name=frame_names[i] if frame_names else str(frame_name),
-                    load_pattern=load_pats[i] if load_pats else "",
-                    load_type=my_types[i] if my_types else 1,
-                    direction=dirs[i] if dirs else 10,
-                    dist=dists[i] if dists else 0.5,
-                    value=vals[i] if vals else 0.0,
-                    csys=csys_list[i] if csys_list else "Global",
-                    rel_dist=rel_dists[i] if rel_dists else True
-                ))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="loads/frame_load.py")
-        pass
-    return loads
+        ),
+        (valid_name, valid_name, integer, valid_name, integer, valid_numbers, valid_numbers, valid_numbers),
+        lambda name, pattern, kind, csys, direction, rd, dist, value: FrameLoadPointData(
+            frame_name=name,
+            load_pattern=pattern,
+            load_type=kind,
+            csys=csys,
+            direction=direction,
+            dist=dist,
+            value=value,
+            rel_dist=False,
+        ),
+    )
 
 
 def delete_frame_load_point(

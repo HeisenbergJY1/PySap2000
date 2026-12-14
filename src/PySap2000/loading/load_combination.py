@@ -21,14 +21,21 @@ SAP2000 API:
 - `RespCombo.SetTypeOAPI` - set the combination type
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
-from PySap2000.com_helper import checked_result, com_data, com_ret
-
 from dataclasses import dataclass
-from typing import List, Tuple
 from enum import IntEnum
+from typing import List, Tuple
 
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import (
+    checked_result,
+    com_ret,
+    read_name_list,
+    required_fields,
+    required_scalar,
+    valid_name,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
 
 
 class ComboCaseType(IntEnum):
@@ -143,11 +150,11 @@ def get_combo_count(model) -> int:
     Returns:
         Combination count.
     """
-    result = model.RespCombo.Count()
-    count = com_data(result, 0)
-    return count if count is not None else result
+    return required_scalar("RespCombo.Count", "combinations", lambda: model.RespCombo.Count(),
+                           lambda value: type(value) is int and value >= 0)
 
 
+@model_operation(read_only=True)
 def get_combo_case_count(model, name: str) -> int:
     """
     Get the number of cases in a combination.
@@ -159,9 +166,8 @@ def get_combo_case_count(model, name: str) -> int:
     Returns:
         Case count.
     """
-    result = model.RespCombo.CountCase(name)
-    count = com_data(result, 0)
-    return count if count is not None else result
+    return required_fields("RespCombo.CountCase", name, lambda: model.RespCombo.CountCase(name, 0), 1,
+                           validate=lambda n: type(n) is int and n >= 0)[0]
 
 
 def delete_combo(model, name: str) -> int:
@@ -197,6 +203,7 @@ def delete_combo_case(model, name: str, case_type: ComboCaseType, case_name: str
     return com_ret(model.RespCombo.DeleteCase(name, int(case_type), case_name), context="RespCombo.DeleteCase")
 
 
+@model_operation(read_only=True)
 def get_combo_name_list(model) -> List[str]:
     """
     Get the list of all combination names.
@@ -207,72 +214,31 @@ def get_combo_name_list(model) -> List[str]:
     Returns:
         List of combination names.
     """
-    result = model.RespCombo.GetNameList(0, [])
-    names = com_data(result, 1)
-    if names:
-        return list(names)
-    return []
+    return read_name_list(model, "RespCombo")
 
 
 # =============================================================================
 # Case-list helpers
 # =============================================================================
 
-def _parse_combo_case_items(result) -> List[ComboCaseItem]:
-    """Parse RespCombo.GetCaseList/GetCaseList_1 COM return values."""
-    num = com_data(result, 0, 0)
-    ret = com_ret(result)
-
-    if ret != 0 or num <= 0:
-        return []
-
-    case_types = list(com_data(result, 1, []) or [])
-    case_names = list(com_data(result, 2, []) or [])
-
-    # SAP2000 GetCaseList_1 returns:
-    # [NumberItems, CNameType, CName, ModeNumber, SF, ret]
-    # Older wrappers/GetCaseList shape may return:
-    # [NumberItems, CNameType, CName, SF, ret]
-    if isinstance(result, (list, tuple)) and len(result) >= 6:
-        mode_numbers = list(com_data(result, 3, []) or [])
-        scale_factors = list(com_data(result, 4, []) or [])
-    else:
-        mode_numbers = [0] * num
-        scale_factors = list(com_data(result, 3, []) or [])
-
-    items = []
-    for i in range(num):
-        try:
-            case_type = ComboCaseType(case_types[i])
-        except (IndexError, ValueError):
-            case_type = ComboCaseType.LOAD_CASE
-
-        items.append(
-            ComboCaseItem(
-                case_type=case_type,
-                case_name=case_names[i] if i < len(case_names) else "",
-                mode_number=mode_numbers[i] if i < len(mode_numbers) else 0,
-                scale_factor=scale_factors[i] if i < len(scale_factors) else 0.0,
-            )
-        )
-    return items
-
-
+@model_operation(read_only=True)
 def get_combo_case_items(model, name: str) -> List[ComboCaseItem]:
-    """
-    Get the case/combo items in a combination, preserving mode numbers.
+    """Read every GetCaseList_1 column; never infer missing mode numbers or an empty combination."""
+    def valid(n, kinds, names, modes, factors):
+        return (type(n) is int and n >= 0
+                and all(isinstance(c, (tuple, list)) and len(c) == n for c in (kinds, names, modes, factors))
+                and all(type(k) is int and k in (0, 1) for k in kinds)
+                and all(map(valid_name, names)) and all(type(x) is int for x in modes)
+                and valid_numbers(*factors))
 
-    Args:
-        model: SAP2000 SapModel object
-        name: Combination name
-
-    Returns:
-        List of `ComboCaseItem`.
-    """
-    result = model.RespCombo.GetCaseList_1(name, 0, [], [], [])
-    return _parse_combo_case_items(result)
+    _, *columns = required_fields(
+        "RespCombo.GetCaseList_1", name, lambda: model.RespCombo.GetCaseList_1(name, 0, [], [], [], []),
+        5, validate=valid,
+    )
+    return [ComboCaseItem(ComboCaseType(k), ref, mode, factor) for k, ref, mode, factor in zip(*columns)]
 
 
+@model_operation(read_only=True)
 def get_combo_case_list(model, name: str) -> Tuple[List[ComboCaseType], List[str], List[float]]:
     """
     Get the case list in a combination.
@@ -324,6 +290,7 @@ def set_combo_case_list(
 # Note helpers
 # =============================================================================
 
+@model_operation(read_only=True)
 def get_combo_note(model, name: str) -> str:
     """
     Get the note attached to a combination.
@@ -335,9 +302,8 @@ def get_combo_note(model, name: str) -> str:
     Returns:
         Note text.
     """
-    result = model.RespCombo.GetNote(name, "")
-    note = com_data(result, 0)
-    return note if note else ""
+    return required_fields("RespCombo.GetNote", name, lambda: model.RespCombo.GetNote(name, ""), 1,
+                           validate=lambda value: isinstance(value, str))[0]
 
 
 def set_combo_note(model, name: str, note: str) -> int:
@@ -360,6 +326,7 @@ def set_combo_note(model, name: str, note: str) -> int:
 # Type helpers
 # =============================================================================
 
+@model_operation(read_only=True)
 def get_combo_type(model, name: str) -> ComboType:
     """
     Get the type of a combination.
@@ -371,11 +338,9 @@ def get_combo_type(model, name: str) -> ComboType:
     Returns:
         `ComboType`.
     """
-    result = model.RespCombo.GetTypeOAPI(name, 0)
-    type_val = com_data(result, 0)
-    if type_val is not None:
-        return ComboType(type_val)
-    return ComboType.LINEAR_ADD
+    kind, = required_fields("RespCombo.GetTypeOAPI", name, lambda: model.RespCombo.GetTypeOAPI(name, 0), 1,
+                            validate=lambda v: type(v) is int and v in set(ComboType))
+    return ComboType(kind)
 
 
 def set_combo_type(model, name: str, combo_type: ComboType) -> int:

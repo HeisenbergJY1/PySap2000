@@ -14,10 +14,10 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import boolean, checked_result, com_ret, required_values, vector
 
 
-from typing import Tuple, Optional, List
+from typing import Tuple
 from .enums import ItemType
 from .data_classes import PointSpringData
 
@@ -67,7 +67,7 @@ def set_point_spring(
 def get_point_spring(
     model,
     point_name: str
-) -> Optional[PointSpringData]:
+) -> PointSpringData:
     """
     Return uncoupled point spring stiffness.
     
@@ -76,31 +76,16 @@ def get_point_spring(
         point_name: Point name
     
     Returns:
-        `PointSpringData`, or `None` on failure
+        `PointSpringData`
     
     Example:
         spring = get_point_spring(model, "1")
         if spring:
             print(f"Vertical stiffness: {spring.u3}")
     """
-    try:
-        result = model.PointObj.GetSpring(str(point_name))
-        k_values = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and k_values and len(k_values) >= 6:
-            return PointSpringData(
-                point_name=str(point_name),
-                u1=k_values[0],
-                u2=k_values[1],
-                u3=k_values[2],
-                r1=k_values[3],
-                r2=k_values[4],
-                r3=k_values[5]
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/spring.py")
-        pass
-    return None
+    name = str(point_name)
+    value, = required_values("PointObj.GetSpring", name, lambda: model.PointObj.GetSpring(name), vector(6))
+    return PointSpringData(name, *value)
 
 
 def delete_point_spring(
@@ -167,7 +152,7 @@ def set_point_spring_coupled(
 def get_point_spring_coupled(
     model,
     point_name: str
-) -> Optional[Tuple[float, ...]]:
+) -> Tuple[float, ...]:
     """
     Return coupled point spring stiffness.
     
@@ -176,18 +161,11 @@ def get_point_spring_coupled(
         point_name: Point name
     
     Returns:
-        Tuple of 21 stiffness coefficients, or `None` on failure
+        Tuple of 21 stiffness coefficients
     """
-    try:
-        result = model.PointObj.GetSpringCoupled(str(point_name))
-        k_values = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and k_values:
-            return tuple(k_values)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/spring.py")
-        pass
-    return None
+    name = str(point_name)
+    value, = required_values("PointObj.GetSpringCoupled", name, lambda: model.PointObj.GetSpringCoupled(name), vector(21))
+    return tuple(value)
 
 
 def is_point_spring_coupled(
@@ -204,12 +182,6 @@ def is_point_spring_coupled(
     Returns:
         `True` if coupled springs exist, otherwise `False`
     """
-    try:
-        result = model.PointObj.IsSpringCoupled(str(point_name), False)
-        value = com_data(result, 0)
-        if value is not None:
-            return value
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/spring.py")
-        pass
-    return False
+    name = str(point_name)
+    value, = required_values("PointObj.IsSpringCoupled", name, lambda: model.PointObj.IsSpringCoupled(name, False), boolean)
+    return value

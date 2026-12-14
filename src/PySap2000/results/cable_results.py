@@ -74,7 +74,5 @@ class CableResults:
     @staticmethod
     def get_name_list(model) -> List[str]:
         """Get the names of all cable objects."""
-        result = model.CableObj.GetNameList()
-        from ._validation import result_count
-        count = result_count(result, context="CableObj.GetNameList", array_indices=(1,))
-        return list(result[1]) if count else []
+        from PySap2000.com_helper import required_names
+        return required_names("CableObj.GetNameList", "cables", lambda: model.CableObj.GetNameList())

@@ -34,6 +34,7 @@ class FrameHingeType(IntEnum):
 
     Corresponds to commonly used end-release combinations in SAP2000.
     """
+    CUSTOM = -1
     BOTH_FIXED = 0      # Fixed at both ends
     I_END_HINGED = 1    # Hinged at the I-end (release R2, R3)
     J_END_HINGED = 2    # Hinged at the J-end (release R2, R3)
@@ -129,22 +130,17 @@ class FrameHinge:
     @classmethod
     def get_from_frame(cls, model, frame_no: Union[int, str]) -> 'FrameHinge':
         """Create a hinge object from an existing frame assignment."""
-        result = model.FrameObj.GetReleases(str(frame_no))
-        hinge = cls()
-        if len(result) >= 4:
-            hinge.release_i = tuple(result[0])
-            hinge.release_j = tuple(result[1])
-            hinge.partial_fixity_i = tuple(result[2])
-            hinge.partial_fixity_j = tuple(result[3])
-            hinge.type = cls._infer_type(hinge.release_i, hinge.release_j)
-        return hinge
+        from .release import get_frame_release
+        state = get_frame_release(model, str(frame_no))
+        return cls(type=cls._infer_type(state.release_i, state.release_j), release_i=state.release_i,
+                   release_j=state.release_j, partial_fixity_i=state.start_value, partial_fixity_j=state.end_value)
     
     @staticmethod
     def _infer_type(release_i: Tuple, release_j: Tuple) -> FrameHingeType:
         for hinge_type, (expected_i, expected_j) in HINGE_RELEASES.items():
             if tuple(release_i) == expected_i and tuple(release_j) == expected_j:
                 return hinge_type
-        return FrameHingeType.BOTH_FIXED
+        return FrameHingeType.CUSTOM
     
     def clear(self, model, frame_no: Union[int, str]) -> int:
         """Clear all end releases on the frame."""

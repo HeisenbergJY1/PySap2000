@@ -13,7 +13,7 @@ Formula:
 - weight_per_meter = area × density (kg/m)
 
 Usage:
-    from statistics import CableUsage, get_cable_usage
+    from PySap2000.statistics import CableUsage, get_cable_usage
     
     # Method 1: use the convenience function
     total = get_cable_usage(model)
@@ -29,10 +29,11 @@ Usage:
         print(f"{section}: {weight} kg")
 """
 
-from PySap2000.com_helper import propagate_com_error
-
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Union
+from typing import Dict, Optional, Union
+
+from PySap2000.contracts import model_operation
+from .frame_mass import NameFilter
 
 
 @dataclass
@@ -53,11 +54,12 @@ class CableUsage:
     by_group: Dict[str, float] = field(default_factory=dict)
     
     @classmethod
+    @model_operation(read_only=True, calculations=('mass_kg',))
     def calculate(
         cls,
         model,
         group_by: Optional[str] = None,
-        cable_names: Optional[List[str]] = None
+        cable_names: Optional[NameFilter] = None
     ) -> 'CableUsage':
         """
         Compute cable usage (direct API retrieval for unit consistency)
@@ -73,45 +75,20 @@ class CableUsage:
         from ._usage import calculate
         return calculate(model, "Cable", cable_names, group_by, cls())
 
-    @staticmethod
-    def _group_by_group_fast(model, cable_data) -> Dict[str, float]:
-        """Group by SAP2000 group"""
-        from PySap2000.group.group import Group
-        
-        result: Dict[str, float] = {}
-        cable_weights = {name: weight for name, _, weight in cable_data}
-        
-        group_names = Group.get_name_list(model)
-        for group_name in group_names:
-            try:
-                group = Group.get_by_name(model, group_name)
-                group_cables = group.get_cables(model)
-                group_weight = sum(
-                    cable_weights.get(cname, 0.0)
-                    for cname in group_cables
-                    if cname in cable_weights
-                )
-                if group_weight > 0:
-                    result[group_name] = group_weight
-            except Exception as _com_exc:
-                propagate_com_error(_com_exc, context="statistics/cable_usage.py")
-                pass
-        
-        return result
 
-
+@model_operation(read_only=True, calculations=("mass_kg",))
 def get_cable_usage(
     model,
     group_by: Optional[str] = None,
-    cable_names: Optional[List[str]] = None
+    cable_names: Optional[NameFilter] = None
 ) -> Union[float, Dict[str, float]]:
     """
-    Convenience function to get cable usage
+    Return mass in kg of cables of every material type.
     
     Args:
         model: SapModel object
         group_by: Grouping mode; `None` returns total, `"section"/"material"/"group"` returns grouped dict
-        cable_names: Cable names to include; `None` means all cables
+        cable_names: A single name or iterable of names. None selects all cables.
         
     Returns:
         - When `group_by=None`, returns total cable usage (`float`)
@@ -132,13 +109,4 @@ def get_cable_usage(
     """
     usage = CableUsage.calculate(model, group_by=group_by, cable_names=cable_names)
     
-    if group_by is None:
-        return usage.total
-    elif group_by == "section":
-        return usage.by_section
-    elif group_by == "material":
-        return usage.by_material
-    elif group_by == "group":
-        return usage.by_group
-    else:
-        return usage.total
+    return usage.total if group_by is None else getattr(usage, "by_" + group_by)

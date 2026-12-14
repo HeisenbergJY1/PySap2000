@@ -6,27 +6,30 @@ Python wrapper for SAP2000. It uses `comtypes` to call the COM API and exposes a
 
 - Windows (SAP2000 COM is Windows-only)
 - Python 3.9.x only (`>=3.9,<3.10`), matching the Rhino host runtime
-- SAP2000 v24 or later
+- SAP2000 v24 or later is the compatibility target. This candidate has been
+  validated on SAP2000 26.3.0; other versions still require validation.
 
 ## Installation
 
-Core package:
+Install this release candidate explicitly with Python 3.9:
 
 ```bash
-pip install pysap2000
+py -3.9 -m pip install "pysap2000==3.0.0rc1"
 ```
 
 Optional visualization dependencies:
 
 ```bash
-pip install pysap2000[vis]
+py -3.9 -m pip install "pysap2000[vis]==3.0.0rc1"
 
 # Compatibility alias for all supported optional library dependencies
-pip install pysap2000[all]
+py -3.9 -m pip install "pysap2000[all]==3.0.0rc1"
 ```
 
 The former `agent` and `converters` extras are no longer provided. The base
 installation requires only `comtypes`; visualization dependencies remain optional.
+Review the [3.0 migration notes](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/CHANGELOG.md)
+before upgrading automation from 2.x. This candidate is intended for evaluation.
 
 ## Development with uv
 
@@ -54,6 +57,9 @@ uv run python -c "import PySap2000"
 # Offline tests (default; no SAP2000 connection)
 uv run pytest
 
+# Check the reviewed read inventory on Python 3.9
+uv run python scripts/audit_reads.py --check
+
 # Fast import, native signature and result-layout smoke tests (no SAP2000)
 uv run pytest -m smoke
 
@@ -78,6 +84,7 @@ belong in separate projects.
 |----------------|-----------------------|
 | Public API and connection lifecycle | `Application`, module-level functions |
 | Engineering operations | Object/property modules, `loading`, `loads`, `analyze`, `results`, `statistics` |
+| Read-only model inspection | `inspection.ModelInspector`, `inspection.reads` |
 | COM return handling and diagnostics | `com_helper`, exceptions, logging |
 | Shared data and configuration | Data classes, enums, `config` |
 | Optional geometry and rendering | `geometry`, `visualization` and its backends |
@@ -160,7 +167,105 @@ with Application() as app:
 | `global_parameters` | Globals: units, model settings, project info |
 | `group` | Groups |
 | `selection` | Selection |
-| `statistics` | Steel usage statistics |
+| `statistics` | Frame/cable quantities, analysis and design result statistics |
+| `bulk` | Group load/result reads, assignment reads and verified batch edits |
+| `comparison` | Detached snapshots, scoped fingerprints and explicit analysis receipts |
+| `inspection` | Read-only spatial, property, loading and analysis diagnostics |
+
+## Read-only model inspection
+
+Use `ModelInspector` from Python without a server, solver run, unit switch or
+selection change. Run related checks together to share one set of coordinates
+and connectivity. Results contain data only, not live COM objects.
+
+```python
+from PySap2000 import Application
+from PySap2000.inspection import Check, ModelInspector
+
+with Application() as app:
+    result = ModelInspector(app.model).inspect(
+        [Check.COINCIDENT_POINTS, Check.SHORT_FRAMES, Check.ISOLATED_POINTS],
+        tolerance_mm=1.0, min_frame_length_mm=10.0,
+    )
+    for check in result.checks:
+        assessment = result.checks[check]
+        if not assessment.complete:
+            print(check.value, "incomplete or not applicable", assessment.gaps)
+        for item in assessment.findings:
+            print(check.value, item.object_names, item.evidence)
+```
+
+The default scope is the whole model. For local checks, construct the inspector
+with `scope="selection"` or `scope="group", group="Roof"`.
+`inspect()` runs all 14 spatial and connectivity checks. `inspect([])` resolves
+only the direct `targets`. Pass `PROPERTY_CHECKS` or `LOAD_CHECKS` from
+`PySap2000.inspection` for definitions and run status, `DEFINITION_CHECKS`
+for both, or `inspect(Check)` for all 28 checks. Material evidence uses MPa,
+kN/m³ and kg/m³. Local checks follow the actual assignment chain; direct
+non-use, load references and analysis status require the whole model.
+Only supported static and buckling cases are scanned for pattern references.
+Unsupported definitions produce gaps, not evidence of non-use. Self-weight in
+multiple patterns alone does not establish double counting.
+Each call starts fresh; do not change the model or
+units during a call. `find_coincident_points()`, `find_short_frames()`,
+`find_overlapping_frames()` and `find_isolated_points()` each return one
+`Assessment`. Thresholds are illustrative, not design criteria.
+
+- Coordinates and distances are in mm, polygon area vectors in mm². Short
+  frames have positive chord length **below** the minimum; zero lengths are
+  separate. Crossing candidates include T-junctions without a shared endpoint
+  name. Geometry uses 3D object chords, not a solver mesh or a stability test.
+- Primary targets are points, frames and areas. Local point checks include
+  vertices of targeted objects. Pair searches stay local; isolation, detached
+  restraints and components use the full supported graph, including cables and
+  links. Incomplete connectivity (including unsupported solids/tendons) blocks
+  these graph conclusions. Empty or unresolved scopes raise, never expand to all.
+- `assessed_count` counts observations, not pairs. No observations or any gap
+  makes the assessment incomplete. `result.partial` summarizes coverage, not
+  safety. Each point-pair and frame-pair search has a separate `pair_budget`
+  (default 100,000 candidates); exhaustion is a gap, never a clean result.
+- `inspection.reads` exposes strict native evidence in **present units** for
+  connectivity, assignments, sections, materials, restraints, releases,
+  case loads, combination members, self-weight, run flags and analysis status.
+  For example `reads.read_connectivity(model, "area", name)` retains repeated
+  vertices and `reads.read_assignment(model, "frame", name)` retains blank
+  section names. These are different from a failed COM call or invalid array.
+  Raw read failures raise `COMError`; `inspect()` records individual failures
+  as `Gap` entries with `operation`, `object_name` and `native_return_code`.
+- Breaking change: selection/group membership, frame section assignment and
+  releases, point restraints, run flags and case status now raise `COMError`
+  on failed or malformed reads even when `config.strict_mode` is off.
+  A successful empty collection remains empty. Host-specific rule IDs,
+  severity, report formatting and repair decisions belong outside the SDK.
+
+- `inspection.members.read_frames(model)` reads each shared endpoint once per
+  operation. `read_frame_section(model, name)` returns nullable dimensions and
+  properties; opt into kg/m with `calculate_weight=True`. This diagnostic
+  projection deliberately leaves nonprismatic and Section Designer mass unknown.
+- `loading.get_combo_case_items()` preserves the mode number and scale factor
+  separately. Incomplete legacy column layouts, failed area mesh/thickness reads
+  and invalid case load arrays now raise rather than synthesizing defaults.
+  `LoadCase.get_by_name` requires an existing case. Use `get_name_list` for
+  optional lookups instead of treating a failed COM call as a missing case.
+
+## Result statistics and comparison
+
+The statistics and snapshot functions below do not launch a solver or run design.
+`capture_snapshot` needs a connected model. The separate, opt-in
+`run_analysis_with_evidence` **does** run analysis.
+
+- `statistics.analysis`: `equilibrium_residuals`, `translation_extrema`,
+  `relative_translation`, `summarize_modes` and `summarize_buckling` take existing
+  result rows. Keep units consistent, check the origin, axes, output type, case
+  completion and coverage. Statistics describe the supplied rows, not a pass.
+- `statistics.design`: `summarize_steel_ratios` returns a histogram, invalid count
+  and the original governing row. `filter_steel_ratios` accepts inclusive
+  `minimum` / `maximum` bounds. `count_concrete_results` counts beam, column and
+  joint records separately. No design calculation or threshold verdict is implied.
+- `comparison.capture_snapshot` records points, frames and areas in memory.
+  `comparison.build_snapshot` accepts additional normalized inventories and a
+  record reader. `comparison.compare_snapshots` performs an offline comparison,
+  retaining ambiguity and coverage warnings. See [usage and limits](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/ENGINEERING_EVIDENCE.md).
 
 ## Operation contracts
 
@@ -176,13 +281,16 @@ with Application() as app:
   left by a partial native write. Exceptions propagate after cleanup. A batch
   is not a transaction: completed edits remain in the model.
 - `get_object_list(Type, None)` queries all objects; an empty list queries none.
-- Use `with app.temporary_units(UnitSystem.KN_M_C):` when a calculation needs
-  temporary units. Nested scopes restore the previous setting, including after
-  exceptions. `ModelExtractor` infers the conversion to metres from model units
-  unless an explicit `unit_scale` is supplied.
-- `calculate()` respects existing enabled cases. Pass `case_names=["DEAD"]` to
-  temporarily select specific cases. The model must be saved first; completion
-  is checked unless `verify=False`. Previous run flags are restored.
+- `with app.temporary_units(UnitSystem.KN_M_C):` explicitly changes the display
+  units and restores the previous setting, including after exceptions. It is
+  not needed for mass queries. `ModelExtractor` infers the conversion to metres
+  from model units unless an explicit `unit_scale` is supplied.
+- `calculate()` respects existing enabled cases. `app.calculate("DEAD")` and
+  `run_analysis(model, "DEAD")` select the same case as `["DEAD"]`, not `D`,
+  `E` and `A`. Save first. Explicit selection and restoration both require
+  matching flag readbacks. `verify=False` only skips the completion check.
+- `Application(model_file="main.sdb")` checks the filename. Supply an absolute
+  path to distinguish identically named models in different directories.
 - `PointResults.get_displacement()` and `get_reaction()` require exactly one
   result row. Missing or multiple results raise `ResultError`. Use plural queries
   for several cases, modes or time steps. They preserve the current output
@@ -194,13 +302,150 @@ with Application() as app:
   complete update before applying it. Unknown legacy keys are ignored.
 - Importing the library does not install console or file logging. Call
   `setup_logger()` explicitly, or configure Python logging in the host app.
-  `config.strict_mode=True` raises `COMError` on failed COM return codes; its
-  `details` includes the return code and context. Malformed responses fail too.
+  Required engineering reads raise on failed and malformed responses with
+  either `strict_mode` setting. `config.strict_mode=True` also raises on failed
+  return codes in wrappers that otherwise report the status to the caller.
 
 Behavior changes in this optimization round: failed batches no longer return
 success; single-point queries no longer fabricate zero results or choose the
 first of several rows; analysis no longer silently enables every case; geometry
 scaling no longer assumes millimetres. Existing public names remain available.
+
+### MCP and Agent integration
+
+For queries, prefer `Point`, `Frame`, `Area`, `Cable`, `Link` and `FrameSection`
+`get_basic(model, name)` methods. They return the requested core data without
+calculating lengths or masses. Only report the fields that were read, not every
+constructor default. Full getters keep their existing defaults.
+
+```python
+from PySap2000 import get_operation_contract
+from PySap2000.structure_core import Frame
+
+contract = get_operation_contract(Frame.get_basic)
+assert contract is not None and contract.read_only and not contract.calculations
+frame = Frame.get_basic(app.model, "1")
+assert not frame.is_loaded("release_i")
+print(frame.to_dict(loaded_only=True))  # omits unread defaults
+frames = Frame.get_all(app.model, include_length=False)
+```
+
+`read_only` describes effects on SAP2000, not on Python objects. `calculations`
+lists possible extra work, even if a flag can disable it. An unclassified callable
+returns `None`; never treat this as authorization. The host controls which tools
+are exposed and must serialize model access.
+
+Required name lists, basic object reads, frame/point bulk reads and mass inputs
+raise on failed or malformed responses even with `config.strict_mode=False`.
+Empty selections and verified empty lists are valid. For raw display tables use
+`DatabaseTables.get_table_for_display(model, key, required=True)` to require a
+validated response; the default optional mode may return `None`. Inspect
+`COMError.details` for `operation`, object/table context and the native code
+when available. A missing native code is not a reported SAP2000 status.
+
+For an **authorized write**, `app.create_object_result(obj)` executes the write
+once. Use its `status` (`created`, `skipped`, `failed`), `requested_name`,
+`actual_name`, `operation` and `native_return_code` or forward `to_dict()`.
+Use the assigned name, not the request, for subsequent references. A verified
+skip is successful but does not confirm a write. Legacy `create_object()` still
+returns an integer; its `-1` alone cannot distinguish a skip from a failure.
+Custom `_create` hooks must return `CreateSkip.ALREADY_EXISTS` for a verified
+skip. A plain `-1` is a failure.
+
+Creation errors that propagate carry `exc.creation_result` for the attempted
+item and `exc.batch_result` for interrupted batches. Check `completed_steps`,
+`write_completed`, `failed_indices` (zero-based), `partial_success` and
+`interrupted` before retrying. A missing acknowledgment is not proof that
+nothing changed. Reconcile with the model instead of blindly replaying a batch.
+
+### Verified edits and field provenance
+
+`Point`, `Frame`, `Area`, `Cable`, `Link`, `Material` and `FrameSection` expose
+`loaded_fields`, `is_loaded(name)` and `to_dict()` (loaded fields by default).
+These describe which fields were populated, not whether a local edit has been
+saved or a snapshot is still current. Constructor defaults are not evidence.
+
+For authorized edits use `app.update_object_result`, `app.rename_object_result`
+and `app.delete_object_result`. They verify by default. A `skipped` result is not
+an edit. Check `status`, `verified`, `completed_steps`, `failed_step` and
+`actual_name` or forward `to_dict()`. A later step can fail after earlier ones
+succeeded (`partial`); an ambiguous write or failed readback may raise with
+`exc.operation_result` (`unknown`). Re-read before deciding what to do next.
+These operations do not roll back. Integer-returning methods are not receipts.
+
+```python
+# Inside an authorized session, with an existing isotropic material S.
+from PySap2000.global_parameters import Units, UnitSystem
+from PySap2000.structure_core import Material
+
+Units.set_present_units(app.model, UnitSystem.N_M_C)
+steel = Material.get_by_name(app.model, "S")
+steel.m = 8000.0  # kg/m^3 in N-m-C
+result = app.update_object_result(steel, fields=["m"])
+print(result.to_dict())
+```
+
+For materials, supply a subset of `e`, `u`, `a`, `w` or `m`, never both density
+options. Explicit fields can set zero where valid. With an object read from the
+model, omitting `fields` infers edits against that read. Keep its units fixed.
+Material setters check the requested values even when the native code is zero.
+For frames, areas and cables the supported patch is `section`; links support
+`property_name`, `fd_property_name` and `local_axis_angle`.
+
+### Bulk reads, writes and quantities
+
+```python
+from PySap2000 import bulk
+from PySap2000.statistics import FrameMass, SteelUsage, ConcreteUsage, MaterialUsage
+
+# Existing, analyzed model with frame 12, joint TIP and case DEAD.
+rows = bulk.read_results(app.model, frames="12", points="TIP", load_cases="DEAD")
+print(len(rows.frame_forces), len(rows.point_displacements))
+print(FrameMass.calculate(app.model).total)       # all frame materials, kg
+print(SteelUsage.calculate(app.model).total)      # STEEL only, kg
+print(ConcreteUsage.calculate(app.model).volume_m3)
+print(MaterialUsage.calculate(app.model, group_by="material").by_material)
+```
+
+**Migration:** use `FrameMass` rather than `SteelUsage` for all-material totals.
+The frame material override takes precedence. `MaterialUsage` reports gross
+volume and mass, not separate composite constituents. Rebar, cold-formed steel
+and tendons are distinct native types. Group totals may overlap.
+
+`bulk.read_point_loads`, `read_frame_loads`, `read_area_loads` and `read_results`
+query a native group (`ALL` by default). Names filter returned rows locally;
+`max_rows` rejects oversized responses, not the initial allocation. With
+`read_point_restraints(model, source="table")` missing joints are read natively.
+`read_frame_releases` and `read_frame_modifiers` preserve per-frame detail rather
+than inferring defaults. Bound their fan-out with `max_objects`.
+
+`bulk.set_frame_sections(model, {"12": "S2"})` and
+`bulk.set_point_restraints(model, {"TIP": [True] * 6})` are **writes**. The
+mapping is validated first and each assignment checked before advancing.
+On `COMError`, inspect `exc.batch_result` for verified, failed and remaining
+objects. See [synthetic call counts and timings](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/ENGINEERING_EVIDENCE.md#bulk-benchmark).
+
+### Scoped analysis evidence
+
+`comparison.capture_fingerprint` samples geometry, assignments, referenced frame
+sections and their materials by default. Use `frames` to limit the sample and
+`sections` to include proposed properties. Normal result reads do not hash the model.
+
+```python
+from PySap2000.comparison import run_analysis_with_evidence, check_result_evidence
+
+# Explicit solver run on a saved model. Store the JSON-compatible receipt in the host.
+receipt = run_analysis_with_evidence(app.model, "DEAD", frames="12",
+    domains=["geometry", "assignments", "sections", "materials", "loads", "load_cases"])
+# Later, with the same saved model open; this check does not run analysis.
+report = check_result_evidence(app.model, receipt)
+print(report["status"], report["changed_domains"], report["unfinished"])
+```
+
+`unchanged_in_scope` is **not** proof of global freshness or engineering acceptance.
+Read the needed results again. See [exact coverage and limits](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/ENGINEERING_EVIDENCE.md#scoped-input-evidence).
+
+### Verification
 
 The default test command runs `tests_pure` and `tests_unit`. Unit tests block
 real COM connection entry points. Tests for optional workstation scripts and
@@ -212,9 +457,10 @@ against a portable SAP2000 26 type-library snapshot, strict wrapper tests, and
 signature checks do not prove argument semantics or behavior in every version.
 
 `pytest tests_live --sap2000-live` explicitly starts a separate, hidden SAP2000
-instance and closes only that instance. It tests geometry/load round trips,
-result options, edits, shell results, and a cantilever with reaction equilibrium
-and analytical displacement checks. Temporary models use pytest's temporary
+instance and closes only that instance. It checks read-only mass queries across
+all 16 display systems, assigned names, geometry/load round trips, result
+options, edits, shell results, and a cantilever with reaction equilibrium and
+analytical displacement checks. Temporary models use pytest's temporary
 directory. Without the flag, the live tests skip. Set `PYSAP2000_EXE` to choose
 the SAP2000 executable; set `PYSAP2000_RECORD_DIR` to save raw return values.
 These tests have been run on SAP2000 26.3.0; other supported versions still need
@@ -283,15 +529,26 @@ in `scene.metadata.issues` and marks the scene incomplete.
 `Frame.get_basic(model, name)` reads endpoints and section assignment in two COM
 calls. `Frame.get_by_name(model, name)` keeps the full read by default; its
 keyword-only `include_details` and `calculate_weight` flags can skip that work
-independently. A basic read leaves detail and weight fields at their defaults.
+independently. `Frame.get_all(model, include_length=False)` skips the coordinate
+lookup and length calculation. `FrameSection.get_basic(model, name)` and
+`FrameSection.get_all(model, calculate_weight=False)` skip density and unit reads.
 
-For section reads, `FrameSection.get_by_name(model, name, calculate_weight=False)`
-(from `PySap2000.section`) skips unit-weight calculation; the default is `True`.
+Section dimensions and `area` stay in display units. `FrameSection.weight_per_meter`
+is mass in kg/m; `Frame.weight`, `SteelUsage` and `CableUsage` report kg. These
+paths read the current units and convert in Python with `UnitConversion` for all
+16 `UnitSystem` values. They never call `SetPresentUnits`, even temporarily.
+Keep display units fixed during the read. Uncalculated mass is `None`, **not**
+`0.0`; test with `is None`. A nonprismatic section has no single kg/m value;
+frame mass calculations reject it rather than assuming a uniform area.
 
 ```python
+from PySap2000.section import FrameSection
 from PySap2000.structure_core import Frame
 
 basic = Frame.get_basic(app.model, "1")
+section = FrameSection.get_basic(app.model, basic.section)
+assert section.weight_per_meter is None
+kg_per_m = FrameSection.get_by_name(app.model, basic.section).weight_per_meter
 details = Frame.get_by_name(app.model, "1", calculate_weight=False)
 weights_kg = Frame.calculate_weights_batch(app.model, frames=[basic])
 all_weights_kg = Frame.calculate_weights_batch(app.model, frames=None)
@@ -301,7 +558,7 @@ no_weights = Frame.calculate_weights_batch(app.model, frames=[])  # {}
 Batch weights use the same validated model data as steel usage statistics and
 share section/material reads. Results are masses in kilograms keyed by frame
 name. `None` selects all frames; an empty list selects none. Supplied objects'
-`.weight` fields update only after all reads and unit restoration succeed.
+`.weight` fields update only after the whole calculation succeeds.
 Missing or invalid required data raises a contextual error. Full frame reads
 and batch weights continue to support GENERAL and SD (Section Designer)
 sections.
@@ -501,12 +758,27 @@ MIT License
 
 ## Reliability upgrade candidate: 3.0.0rc1
 
-This is an unpublished release candidate. It contains intentional compatibility
+This release candidate contains intentional compatibility
 changes; review these before upgrading existing automation:
 
 - Failed COM responses no longer expose stale payloads through `com_data`.
-  Strict mode propagates failures from object, load, property and design readers.
-  Non-strict readers retain their documented empty/default response where possible.
+  Required reads of assignments, project data, editable tables, results and
+  design summaries raise on failure even with `config.strict_mode=False`.
+  An empty list requires a successful reply with a verified zero count.
+  SAP2000 can return code 1 when no output case is selected. Handle the
+  `COMError` and inspect the selection before interpreting results.
+- The Chinese 2010 response spectrum now uses `characteristic_period` for
+  native `Tg` in seconds. Replace the old `design_group` argument with the
+  actual period. Periodic time histories still return `(times, values, cycles)`.
+- `get_table_for_editing_csv_string` takes the native `group_name` argument.
+  `divide_area` takes native `mesh_type` and `point_on_edge_from_point`.
+  The unsupported `constrain_points` and `delete_original` arguments were
+  removed. `merge_area` also drops `delete_original`. Merge and join read
+  object names before and after the edit to identify the surviving name.
+  After an uncertain edit, inspect the model before considering another write.
+- `LinkSection.get_by_name` raises `SectionError` for unsupported detail types.
+  The implemented types are linear, damper, gap and hook. A list of all
+  properties fails if any requested detail cannot be read.
 - Database `ApplyResult` includes `return_code`. `success` also requires zero
   fatal errors and zero error messages; warning-only imports may succeed.
 - All six design summary readers reject missing columns, wrong value types and

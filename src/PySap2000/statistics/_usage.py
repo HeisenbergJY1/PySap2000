@@ -1,153 +1,141 @@
-"""Validated reads shared by material-quantity calculations (all values in N-m-C)."""
-import math
+"""Validated reads shared by material-quantity calculations (display inputs, SI outputs)."""
 
-from PySap2000.com_helper import com_ret
+from PySap2000._names import normalize_names
+from PySap2000._quantities import fail, mass_density, number, section_properties
+from PySap2000.com_helper import read_name_list, required_fields, valid_name, valid_numbers
 from PySap2000.database_tables import DatabaseTables
-from PySap2000.exceptions import COMError
+from PySap2000.database_tables._required import object_rows
+from PySap2000.global_parameters import UnitConversion, Units
+from PySap2000.group import Group, GroupObjectType
+from PySap2000.section.frame_section import FrameSectionType, frame_material, read_section_type
+from PySap2000.structure_core import MaterialSymmetryType, MaterialType
+
+from .material_usage import MaterialQuantity, MaterialUsage
 
 
-def fail(obj, operation, message, **details):
-    return COMError(message, details={"object": obj, "operation": operation, **details})
+def _material_type(model, material):
+    kind, _ = required_fields(
+        "PropMaterial.GetTypeOAPI",
+        material,
+        lambda: model.PropMaterial.GetTypeOAPI(material),
+        2,
+        validate=lambda kind, symmetry: (
+            type(kind) is int and kind in MaterialType._value2member_map_
+            and type(symmetry) is int and symmetry in MaterialSymmetryType._value2member_map_
+        ),
+    )
+    return MaterialType(kind)
 
 
-def read(operation, obj, callback, min_fields):
-    try:
-        raw = callback()
-        code = com_ret(raw, context=operation)
-        if code:
-            raise fail(obj, operation, "Cannot read required quantity data", return_code=code)
-        if not isinstance(raw, (tuple, list)) or len(raw) < min_fields + 1:
-            raise fail(obj, operation, "Malformed quantity data")
-        return raw[:-1]
-    except COMError as exc:
-        exc.details.update(object=obj, operation=operation)
-        raise
-    except Exception as exc:
-        raise fail(obj, operation, "Cannot read required quantity data", error=str(exc)) from exc
+def _read_section(model, kind, name, section):
+    if kind == "Frame":
+        shape = read_section_type(model, section)
+        if shape == FrameSectionType.VARIABLE:
+            raise fail(
+                name,
+                "PropFrame.GetTypeOAPI",
+                "Nonprismatic mass requires segment integration",
+                section=section,
+                section_type=shape,
+                native_return_code=0,
+            )
+        # Resolve the base material lazily. All members may have overrides.
+        return section_properties(model, section)[0], None, shape
+    material, area = required_fields(
+        "PropCable.GetProp",
+        section,
+        lambda: model.PropCable.GetProp(section),
+        5,
+        validate=lambda mat, a, *_: valid_name(mat) and valid_numbers(a) and a >= 0,
+    )[:2]
+    return area, material, None
 
 
-def number(value, obj, operation):
-    try:
-        result = float(value)
-        if not math.isfinite(result) or result < 0:
-            raise ValueError("expected a finite nonnegative value")
-        return result
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise fail(obj, operation, "Invalid quantity value", value=value) from exc
+def _add_group(mapping, key, mass, volume):
+    if volume is None:
+        mapping[key] = number(mapping.get(key, 0.0) + mass, key, "group mass in kg")
+    else:
+        if key not in mapping:
+            mapping[key] = MaterialQuantity()
+        mapping[key]._add(key, volume, mass)
 
 
-def names(model, kind):
-    values = read(kind + "Obj.GetNameList", kind,
-                  lambda: getattr(model, kind + "Obj").GetNameList(0, []), 2)
-    count, items = values[:2]
-    if not isinstance(count, int) or count < 0 or not isinstance(items, (list, tuple)) or count != len(items):
-        raise fail(kind, kind + "Obj.GetNameList", "Invalid object-name list")
-    return list(items)
-
-
-def rows(model, key, required, objects):
-    try:
-        table = DatabaseTables.get_table_for_display(model, key, list(required))
-        if table is None:
-            raise fail(objects, key, "Required table unavailable")
-        table.validate()
-        missing = set(required) - set(table.field_keys)
-        if missing:
-            raise fail(objects, key, "Required table fields unavailable", fields=sorted(missing))
-        return table.iter_dicts(required)
-    except COMError as exc:
-        exc.details.update(object=objects, operation=key)
-        raise
-    except Exception as exc:
-        raise fail(objects, key, "Cannot read required table", error=str(exc)) from exc
-
-
-def frame_material(model, section, obj):
-    kind = read("PropFrame.GetTypeOAPI", obj, lambda: model.PropFrame.GetTypeOAPI(section), 1)[0]
-    methods = {8: "GetRectangle", 9: "GetCircle", 7: "GetPipe", 6: "GetTube_1",
-               1: "GetISection_1", 4: "GetAngle_1", 2: "GetChannel_2",
-               3: "GetTee_1", 5: "GetDblAngle_2", 11: "GetDblChannel_1",
-               10: "GetGeneral", 13: "GetSDSection"}
-    if kind not in methods:
-        raise fail(obj, "section material", "Unsupported section type for quantity calculation",
-                   section=section, section_type=kind)
-    method = methods[kind]
-    # GetSDSection starts at MatProp; shape getters and GetGeneral start at FileName.
-    material_index, fields = (0, 8) if kind == 13 else (1, 19) if kind == 10 else (1, 2)
-    return read("PropFrame." + method, obj,
-                lambda: getattr(model.PropFrame, method)(section), fields)[material_index]
-
-
-def calculate(model, kind, requested, group_by, result, *, object_weights=None):
-    from PySap2000.global_parameters.units import Units, UnitSystem
-    if requested is not None and len(requested) == 0:
-        return result
-    with Units.temporary(model, UnitSystem.N_M_C), DatabaseTables.read_scope(model):
-        available = names(model, kind)
-        target = available if requested is None else list(dict.fromkeys(str(n) for n in requested))
+def calculate(model, kind, requested, group_by, result, *, object_weights=None, material_type=None):
+    detailed = isinstance(result, MaterialUsage)
+    if group_by not in (None, "section", "material", "group") and not (detailed and group_by == "type"):
+        raise ValueError(f"Unknown group_by option: {group_by!r}")
+    if requested is not None:
+        requested = normalize_names(requested)
+        if not requested:
+            return result
+    with DatabaseTables.read_scope(model):
+        available = read_name_list(model, kind + "Obj")
+        target = available if requested is None else requested
         if not target:
             return result
         missing = set(target) - set(available)
         if missing:
             raise fail(sorted(missing), kind + "Obj.GetNameList", "Requested objects do not exist")
-        lengths = rows(model, "Connectivity - " + kind, (kind, "Length"), target)
+        scale = UnitConversion.from_units(Units.get_present_units(model))
+        lengths = object_rows(model, "Connectivity - " + kind, kind, ("Length",), target)
         section_field = "AnalSect" if kind == "Frame" else "CableSect"
-        assignment_key = kind + " Section Assignments"
-        required = (kind, section_field, "MatProp") if kind == "Frame" else (kind, section_field)
-        assignments = rows(model, assignment_key, required, target)
-        lengths = {row[kind]: row["Length"] for row in lengths}
-        assignments = {row[kind]: row for row in assignments}
-        sections, materials, weights = {}, {}, {}
+        required = (section_field, "MatProp") if kind == "Frame" else (section_field,)
+        assignments = object_rows(
+            model,
+            kind + " Section Assignments",
+            kind,
+            required,
+            target,
+            optional=("MatProp",) if kind == "Cable" else (),
+        )
+        sections, types, densities = {}, {}, {}
+        weights, volumes = {}, {}
         for name in target:
-            if name not in lengths or name not in assignments:
-                raise fail(name, "quantity tables", "Object missing from required table")
-            length = number(lengths[name], name, "length")
+            length = number(lengths[name]["Length"], name, "length")
             assignment = assignments[name]
             section = assignment[section_field]
-            if not section:
-                raise fail(name, assignment_key, "Object has no section")
             if section not in sections:
-                if kind == "Frame":
-                    area = read("PropFrame.GetSectProps", name,
-                                lambda: model.PropFrame.GetSectProps(section), 12)[0]
-                    sections[section] = (number(area, name, "section area"), None)
-                else:
-                    material, area = read("PropCable.GetProp", name,
-                                          lambda: model.PropCable.GetProp(section), 5)[:2]
-                    sections[section] = (number(area, name, "section area"), material)
-            area, material = sections[section]
+                sections[section] = _read_section(model, kind, name, section)
+            area, material, shape = sections[section]
             override = assignment.get("MatProp")
-            if kind == "Frame":
-                if override and override != "Default":
-                    material = override
-                else:
-                    if material is None:
-                        material = frame_material(model, section, name)
-                        sections[section] = (area, material)
+            if override and override != "Default":
+                material = override
+            elif kind == "Frame" and material is None:
+                material = frame_material(model, section, name, kind=shape)
+                sections[section] = (area, material, shape)
             if not material:
                 raise fail(name, "section material", "Material name unavailable", section=section)
-            if material not in materials:
-                raw = read("PropMaterial.GetWeightAndMass", name,
-                           lambda: model.PropMaterial.GetWeightAndMass(material), 2)
-                materials[material] = number(raw[1], name, "mass density")
-            mass = area * materials[material] * length
-            weights[name] = mass
-            result.total += mass
-            mapping = result.by_section if group_by == "section" else result.by_material if group_by == "material" else None
-            if mapping is not None:
-                key = section if group_by == "section" else material
-                mapping[key] = mapping.get(key, 0.) + mass
-        if group_by == "group":
-            groups = read("GroupDef.GetNameList", target, lambda: model.GroupDef.GetNameList(0, []), 2)[1]
-            for group in groups:
-                raw = read("GroupDef.GetAssignments", target, lambda: model.GroupDef.GetAssignments(group, 0, [], []), 3)
-                count, types, members = raw[:3]
-                if len(types) != count or len(members) != count:
-                    raise fail(target, "GroupDef.GetAssignments", "Malformed group membership", group=group)
-                object_type = 2 if kind == "Frame" else 3
-                mass = sum(weights.get(name, 0.) for typ, name in zip(types, members) if typ == object_type)
-                if mass > 0:
-                    result.by_group[group] = mass
+            if detailed or material_type is not None:
+                if material not in types:
+                    types[material] = _material_type(model, material)
+                if material_type is not None and types[material] != material_type:
+                    continue
+            if material not in densities:
+                densities[material] = mass_density(model, material)
+            length_m = scale.length_to_m(length)
+            kg_per_m = scale.mass_per_length_to_kg_m(area, densities[material])
+            mass = number(kg_per_m * length_m, name, "mass in kg")
+            volume = None
+            if detailed:
+                volume = number(scale.area_to_m2(area) * length_m, name, "volume in m³")
+                result._add(name, volume, mass)
+                _add_group(result.by_type, types[material], mass, volume)
+            else:
+                result.total = number(result.total + mass, name, "total mass in kg")
+            if group_by == "section":
+                _add_group(result.by_section, section, mass, volume)
+            elif group_by == "material":
+                _add_group(result.by_material, material, mass, volume)
+            if object_weights is not None or group_by == "group":
+                weights[name] = mass
+                if detailed:
+                    volumes[name] = volume
+        if group_by == "group" and weights:
+            object_type = GroupObjectType.FRAME if kind == "Frame" else GroupObjectType.CABLE
+            for group in read_name_list(model, "GroupDef"):
+                for typ, name in Group(name=group).get_assignments_raw(model):
+                    if typ == object_type and name in weights:
+                        _add_group(result.by_group, group, weights[name], volumes.get(name))
     if object_weights is not None:
         object_weights.update(weights)
     return result

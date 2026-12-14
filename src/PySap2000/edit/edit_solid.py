@@ -8,9 +8,7 @@ SAP2000 API:
 - `EditSolid.Divide` - Divide solids
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
-from PySap2000.com_helper import com_data
+from ._outputs import divided_names
 
 from typing import List
 
@@ -35,11 +33,5 @@ def divide_solid(
     Returns:
         List of newly created solid names
     """
-    invalidate_table_metadata(model)
-    invalidate_creation_names(model)
-    result = model.EditSolid.Divide(name, num_1, num_2, num_3, 0, [])
-    num = com_data(result, 0, 0)
-    names = com_data(result, 1, None)
-    if num > 0 and names:
-        return list(names)
-    return []
+    return divided_names(model, "EditSolid.Divide", name,
+                         lambda: model.EditSolid.Divide(name, num_1, num_2, num_3, 0, []))

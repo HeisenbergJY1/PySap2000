@@ -22,19 +22,31 @@ Usage example:
     set_point_support(model, "1", PointSupportType.FIXED)
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import checked_result, com_data, com_ret, commit_write, propagate_com_error
-from PySap2000.structure_core._state import fields, guid_state
-
-
-
 from dataclasses import dataclass, field
-from typing import Optional, List, Tuple, Union, ClassVar
 from enum import IntEnum
-from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
+from typing import ClassVar, List, Optional, Tuple, Union
 
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._names import NameInput, normalize_names
+from PySap2000._loaded import LoadedFields, fresh_read
+from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    commit_write,
+    integer,
+    propagate_com_error,
+    read_groups,
+    read_name_list,
+    required_fields,
+    required_values,
+    text,
+    valid_name,
+    valid_numbers,
+)
+from PySap2000.contracts import model_operation
+from PySap2000.structure_core._state import fields, guid_state
 
 
 class PointCoordinateSystemType(IntEnum):
@@ -45,7 +57,7 @@ class PointCoordinateSystemType(IntEnum):
 
 
 @dataclass
-class Point:
+class Point(LoadedFields):
     """
     Point data object corresponding to SAP2000 `PointObj`.
 
@@ -141,7 +153,7 @@ class Point:
                 existing = creation_names(model, self._object_type)
                 if user_name in existing:
                     _log.warning(f"Point '{user_name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="structure_core/point.py")
                 pass
@@ -156,15 +168,14 @@ class Point:
     def _create_cartesian(self, model, user_name: str) -> int:
         """Create the point using Cartesian coordinates."""
         invalidate_table_metadata(model)
-        result = checked_result(model.PointObj.AddCartesian(
+        return creation_write(lambda: model.PointObj.AddCartesian(
             self.x, self.y, self.z,
             "",
             user_name,
             self.coordinate_system,
             self.merge_off,
             self.merge_number
-        ), context="PointObj.AddCartesian")
-        return self._parse_create_result(result)
+        ), context="PointObj.AddCartesian", assign_to=self)
     
     def _create_cylindrical(self, model, user_name: str) -> int:
         """Create the point using cylindrical coordinates."""
@@ -172,15 +183,14 @@ class Point:
         theta = self.theta if self.theta is not None else 0.0
         
         invalidate_table_metadata(model)
-        result = checked_result(model.PointObj.AddCylindrical(
+        return creation_write(lambda: model.PointObj.AddCylindrical(
             r, theta, self.z,
             "",
             user_name,
             self.coordinate_system,
             self.merge_off,
             self.merge_number
-        ), context="PointObj.AddCylindrical")
-        return self._parse_create_result(result)
+        ), context="PointObj.AddCylindrical", assign_to=self)
     
     def _create_spherical(self, model, user_name: str) -> int:
         """Create the point using spherical coordinates."""
@@ -189,27 +199,25 @@ class Point:
         b = self.b if self.b is not None else 0.0
         
         invalidate_table_metadata(model)
-        result = checked_result(model.PointObj.AddSpherical(
+        return creation_write(lambda: model.PointObj.AddSpherical(
             r, a, b,
             "",
             user_name,
             self.coordinate_system,
             self.merge_off,
             self.merge_number
-        ), context="PointObj.AddSpherical")
-        return self._parse_create_result(result)
-    
-    def _parse_create_result(self, result) -> int:
-        """Parse the result returned by the create call."""
-        assigned_name = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and assigned_name:
-            self.no = assigned_name
-        return ret
+        ), context="PointObj.AddSpherical", assign_to=self)
 
     # ==================== Get Methods ====================
     
-    def _get(self, model) -> 'Point':
+    @classmethod
+    @model_operation(read_only=True)
+    def get_basic(cls, model, name: str) -> 'Point':
+        """Read only Cartesian coordinates, without optional detail or calculations."""
+        return cls(no=name)._get(model, include_details=False)
+
+    @fresh_read
+    def _get(self, model, *, include_details: bool = True) -> 'Point':
         """
         Fetch basic point data from SAP2000.
 
@@ -224,6 +232,8 @@ class Point:
             The same `Point` object populated with data
         """
         self._get_coord_cartesian(model)
+        if not include_details:
+            return self
         self._get_selected(model)
         self._get_guid(model)
         return self
@@ -235,67 +245,60 @@ class Point:
         API: `GetCoordCartesian(Name, x, y, z, CSys="Global")`
         Returns: `[x, y, z, ret]`
         """
-        result = model.PointObj.GetCoordCartesian(
-            str(self.no), 0.0, 0.0, 0.0, self.coordinate_system
+        name = str(self.no)
+        self.x, self.y, self.z = required_fields(
+            "PointObj.GetCoordCartesian", name,
+            lambda: model.PointObj.GetCoordCartesian(name, 0.0, 0.0, 0.0, self.coordinate_system),
+            3, validate=valid_numbers,
         )
-        
-        self.x = com_data(result, 0, default=self.x)
-        self.y = com_data(result, 1, default=self.y)
-        self.z = com_data(result, 2, default=self.z)
-        ret = com_data(result, 3, default=-1)
-        
-        if ret != 0:
-            from PySap2000.exceptions import PointError
-            raise PointError(f"Failed to get coordinates for Point '{self.no}', ret={ret}")
-        
+        self._mark_loaded("x", "y", "z")
         return (self.x, self.y, self.z)
     
+    @model_operation(read_only=True)
     def get_coord_cylindrical(self, model) -> Tuple[float, float, float]:
-        """Fetch cylindrical coordinates."""
-        result = model.PointObj.GetCoordCylindrical(
-            str(self.no), 0.0, 0.0, 0.0, self.coordinate_system
+        """Read all three cylindrical coordinates before updating this object."""
+        name = str(self.no)
+        self.r, self.theta, self.z = required_fields(
+            "PointObj.GetCoordCylindrical", name,
+            lambda: model.PointObj.GetCoordCylindrical(name, 0., 0., 0., self.coordinate_system),
+            3, validate=valid_numbers,
         )
-        
-        self.r = com_data(result, 0, default=0.0)
-        self.theta = com_data(result, 1, default=0.0)
-        self.z = com_data(result, 2, default=self.z)
-        return (self.r, self.theta, self.z)
-    
+        # Cylindrical and spherical coordinates share r but use different radii.
+        self._forget_loaded("a", "b")
+        self._mark_loaded("r", "theta", "z")
+        return self.r, self.theta, self.z
+
+    @model_operation(read_only=True)
     def get_coord_spherical(self, model) -> Tuple[float, float, float]:
-        """Fetch spherical coordinates."""
-        result = model.PointObj.GetCoordSpherical(
-            str(self.no), 0.0, 0.0, 0.0, self.coordinate_system
+        """Read all three spherical coordinates before updating this object."""
+        name = str(self.no)
+        self.r, self.a, self.b = required_fields(
+            "PointObj.GetCoordSpherical", name,
+            lambda: model.PointObj.GetCoordSpherical(name, 0., 0., 0., self.coordinate_system),
+            3, validate=valid_numbers,
         )
-        
-        self.r = com_data(result, 0, default=0.0)
-        self.a = com_data(result, 1, default=0.0)
-        self.b = com_data(result, 2, default=0.0)
-        return (self.r, self.a, self.b)
-    
+        self._forget_loaded("theta")
+        self._mark_loaded("r", "a", "b")
+        return self.r, self.a, self.b
+
     def _get_selected(self, model) -> bool:
         """Fetch the point selection state."""
-        try:
-            result = model.PointObj.GetSelected(str(self.no), False)
-            self.selected = com_data(result, 0, default=False)
-            return self.selected
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/point.py")
-            pass
-        return False
+        name = str(self.no)
+        self.selected, = required_values("PointObj.GetSelected", name, lambda: model.PointObj.GetSelected(name, False), boolean)
+        self._mark_loaded("selected")
+        return self.selected
     
     def _get_guid(self, model):
         """Fetch the point GUID."""
-        try:
-            result = model.PointObj.GetGUID(str(self.no))
-            self.guid = com_data(result, 0, default=self.guid)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/point.py")
-            pass
+        name = str(self.no)
+        self.guid, = required_values("PointObj.GetGUID", name, lambda: model.PointObj.GetGUID(name), valid_name)
+        self._mark_loaded("guid")
 
     # ==================== Public Query Methods ====================
     
     @classmethod
-    def get_all(cls, model, names: List[str] = None) -> List['Point']:
+    @model_operation(read_only=True)
+    def get_all(cls, model, names: Optional[NameInput] = None) -> List['Point']:
         """
         Fetch all points using the Database Tables API.
 
@@ -311,37 +314,31 @@ class Point:
             for p in points:
                 print(f"{p.no}: ({p.x}, {p.y}, {p.z})")
         """
-        from PySap2000.database_tables import DatabaseTables
-
-        # Retrieve all point coordinates in a single call
-        table_data = DatabaseTables.get_table_for_display(
-            model, "Joint Coordinates"
-        )
-
-        if table_data is None or table_data.num_records == 0:
+        from PySap2000.database_tables._required import object_rows
+        from PySap2000.exceptions import COMError
+        target = cls.get_name_list(model) if names is None else normalize_names(names)
+        if not target:
             return []
-
-        # Convert names to a set for fast filtering
-        name_filter = set(str(n) for n in names) if names else None
-
+        rows = object_rows(model, "Joint Coordinates", "Joint", ("XorR", "Y", "Z"), target, optional=("CoordSys",))
         points = []
-        for row in table_data.iter_dicts():
-            joint_name = row.get("Joint", "")
-            if name_filter and joint_name not in name_filter:
-                continue
-
-            point = cls(
-                no=joint_name,
-                x=float(row.get("XorR", 0)),
-                y=float(row.get("Y", 0)),
-                z=float(row.get("Z", 0)),
-                coordinate_system=row.get("CoordSys", "Global"),
-            )
+        for name, row in rows.items():
+            try:
+                xyz = tuple(float(row[key]) for key in ("XorR", "Y", "Z"))
+                if not valid_numbers(*xyz):
+                    raise ValueError("non-finite coordinate")
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise COMError("Invalid joint coordinates", details={
+                    "operation": "DatabaseTables.GetTableForDisplayArray", "table_key": "Joint Coordinates",
+                    "object": name, "return_code": 0,
+                }) from exc
+            point = cls(no=name, x=xyz[0], y=xyz[1], z=xyz[2],
+                        coordinate_system=row.get("CoordSys") or "Global")
+            point._mark_loaded("x", "y", "z")
+            if row.get("CoordSys"):
+                point._mark_loaded("coordinate_system")
             points.append(point)
-
         return points
 
-    
     @classmethod
     def get_by_name(cls, model, name: str) -> 'Point':
         """
@@ -376,6 +373,7 @@ class Point:
         return model.PointObj.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """
         Return the list of all point names.
@@ -386,12 +384,7 @@ class Point:
         Returns:
             List of point names
         """
-        result = model.PointObj.GetNameList(0, [])
-        
-        names = com_data(result, 1)
-        if names is not None:
-            return list(names)
-        return []
+        return read_name_list(model, "PointObj")
 
     # ==================== Delete Methods ====================
     
@@ -441,13 +434,8 @@ class Point:
         Returns:
             `True` if special, otherwise `False`
         """
-        try:
-            result = model.PointObj.GetSpecialPoint(str(self.no), False)
-            return com_data(result, 0, default=False)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/point.py")
-            pass
-        return False
+        name = str(self.no)
+        return required_values("PointObj.GetSpecialPoint", name, lambda: model.PointObj.GetSpecialPoint(name, False), boolean)[0]
 
     # ==================== Selection Methods ====================
     
@@ -538,23 +526,14 @@ class Point:
         invalidate_table_metadata(model)
         return com_ret(model.PointObj.SetGroupAssign(str(self.no), group_name, remove, ItemType.OBJECT), context="PointObj.SetGroupAssign")
     
-    def get_group_assign(self, model) -> Optional[List[str]]:
+    def get_group_assign(self, model) -> List[str]:
         """
         Return the groups assigned to the point.
         
         Returns:
             List of group names
         """
-        try:
-            result = model.PointObj.GetGroupAssign(str(self.no))
-            num_groups = com_data(result, 0, default=0)
-            groups = com_data(result, 1)
-            if num_groups > 0 and groups:
-                return list(groups)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/point.py")
-            pass
-        return None
+        return read_groups(model, "PointObj", self.no)
 
     # ==================== Connectivity Methods ====================
     
@@ -570,45 +549,29 @@ class Point:
                 'point_numbers': list  # Point numbers on those objects
             }
         """
-        try:
-            result = model.PointObj.GetConnectivity(str(self.no), 0, [], [], [])
-            num_items = com_data(result, 0, default=0)
-            obj_types = com_data(result, 1)
-            obj_names = com_data(result, 2)
-            pt_numbers = com_data(result, 3)
-            return {
-                'num_items': num_items,
-                'object_types': list(obj_types) if obj_types else [],
-                'object_names': list(obj_names) if obj_names else [],
-                'point_numbers': list(pt_numbers) if pt_numbers else []
-            }
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/point.py")
-            pass
-        return {'num_items': 0, 'object_types': [], 'object_names': [], 'point_numbers': []}
+        from PySap2000.com_helper import required_rows
+        name = str(self.no)
+        rows = required_rows("PointObj.GetConnectivity", name,
+                             lambda: model.PointObj.GetConnectivity(name, 0, [], [], []),
+                             (integer, valid_name, integer), lambda kind, obj, pos: (kind, obj, pos))
+        return {"num_items": len(rows), "object_types": [r[0] for r in rows],
+                "object_names": [r[1] for r in rows], "point_numbers": [r[2] for r in rows]}
 
     # ==================== Element Methods ====================
     
-    def get_elm(self, model) -> Optional[str]:
+    def get_elm(self, model) -> str:
         """
         Return the corresponding analysis element name for the point.
         
         Returns:
-            Element name, or `None` if unavailable
+            Element name
         """
-        try:
-            result = model.PointObj.GetElm(str(self.no), "")
-            elm_name = com_data(result, 0)
-            ret = com_data(result, 1, default=-1)
-            return elm_name if ret == 0 else None
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/point.py")
-            pass
-        return None
+        name = str(self.no)
+        return required_values("PointObj.GetElm", name, lambda: model.PointObj.GetElm(name, ""), text)[0]
 
     # ==================== Transformation Matrix Methods ====================
     
-    def get_transformation_matrix(self, model, is_global: bool = True) -> Optional[List[float]]:
+    def get_transformation_matrix(self, model, is_global: bool = True) -> List[float]:
         """
         Return the point transformation matrix.
         
@@ -617,15 +580,7 @@ class Point:
             is_global: `True` for global coordinates, `False` for local
             
         Returns:
-            A 12-value transformation matrix list, or `None` on failure
+            A 9-value transformation matrix list
         """
-        try:
-            result = model.PointObj.GetTransformationMatrix(str(self.no), [0.0]*12, is_global)
-            matrix = com_data(result, 0)
-            ret = com_data(result, 1, default=-1)
-            if ret == 0 and matrix:
-                return list(matrix)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/point.py")
-            pass
-        return None
+        from PySap2000.point.local_axes import get_point_transformation_matrix
+        return list(get_point_transformation_matrix(model, str(self.no), is_global))

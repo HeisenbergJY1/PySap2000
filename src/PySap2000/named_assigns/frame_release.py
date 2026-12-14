@@ -27,11 +27,13 @@ Partial-fixity spring values:
 - R1, R2, R3: [FL/rad] moment / radian
 """
 
-from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
-
 from dataclasses import dataclass, field
-from typing import List, Optional, ClassVar
-from PySap2000.com_helper import com_ret, com_data
+from typing import ClassVar, List, Optional
+
+from PySap2000._creation import creation_write
+from PySap2000._mutation import invalidate_creation_names, invalidate_table_metadata
+from PySap2000.com_helper import boolean, com_ret, read_name_list, required_values, vector
+from PySap2000.contracts import model_operation
 
 
 @dataclass
@@ -177,12 +179,11 @@ class NamedFrameRelease:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
-        return com_ret(model.NamedAssign.ReleaseFrame.SetReleases(
+        return creation_write(lambda: model.NamedAssign.ReleaseFrame.SetReleases(
             self.name, self.ii, self.jj, self.start_value, self.end_value
-        ))
+        ), context="NamedAssign.ReleaseFrame.SetReleases")
     
     def _get(self, model) -> int:
         """
@@ -194,30 +195,13 @@ class NamedFrameRelease:
         Returns:
             `0` on success
         """
-        result = model.NamedAssign.ReleaseFrame.GetReleases(
-            self.name,
-            [False] * 6,
-            [False] * 6,
-            [0.0] * 6,
-            [0.0] * 6
+        values = required_values(
+            "NamedAssign.ReleaseFrame.GetReleases", self.name,
+            lambda: model.NamedAssign.ReleaseFrame.GetReleases(self.name, [False] * 6, [False] * 6, [0.0] * 6, [0.0] * 6),
+            vector(6, boolean), vector(6, boolean), vector(6), vector(6),
         )
-        
-        ii = com_data(result, 0)
-        jj = com_data(result, 1)
-        start_val = com_data(result, 2)
-        end_val = com_data(result, 3)
-        ret = com_ret(result)
-        
-        if isinstance(ret, int) and ret == 0:
-            if ii and len(ii) >= 6:
-                self.ii = list(ii)
-            if jj and len(jj) >= 6:
-                self.jj = list(jj)
-            if start_val and len(start_val) >= 6:
-                self.start_value = list(start_val)
-            if end_val and len(end_val) >= 6:
-                self.end_value = list(end_val)
-        return ret if isinstance(ret, int) else -1
+        self.ii, self.jj, self.start_value, self.end_value = map(list, values)
+        return 0
     
     def _delete(self, model) -> int:
         """
@@ -229,7 +213,6 @@ class NamedFrameRelease:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         return com_ret(model.NamedAssign.ReleaseFrame.Delete(self.name))
@@ -245,7 +228,6 @@ class NamedFrameRelease:
         Returns:
             `0` on success
         """
-        from PySap2000.com_helper import com_ret
         invalidate_table_metadata(model)
         invalidate_creation_names(model)
         ret = com_ret(model.NamedAssign.ReleaseFrame.ChangeName(self.name, new_name))
@@ -259,13 +241,10 @@ class NamedFrameRelease:
         return model.NamedAssign.ReleaseFrame.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """Get all end-release names"""
-        result = model.NamedAssign.ReleaseFrame.GetNameList(0, [])
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-        return []
+        return read_name_list(model, "NamedAssign.ReleaseFrame")
     
     @classmethod
     def get_by_name(cls, model, name: str) -> Optional["NamedFrameRelease"]:

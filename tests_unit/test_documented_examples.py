@@ -87,9 +87,10 @@ def _imports(tree):
 @pytest.fixture
 def receivers():
     # Lazy imports let tests_unit/conftest.py block COM before package loading.
-    from PySap2000 import Application
+    from PySap2000 import Application, OperationResult
     from PySap2000.database_tables import TableData
     from PySap2000.results import FrameResults, PointResults
+    from PySap2000.structure_core import Frame
     from PySap2000.visualization.rhino import RhinoPreview
 
     return {
@@ -99,6 +100,8 @@ def receivers():
         "data": TableData,
         "log": logging.Logger,
         "preview": RhinoPreview,
+        "frame": Frame,
+        "result": OperationResult,
     }
 
 
@@ -223,6 +226,8 @@ def test_documented_api_methods_and_signatures(example, receivers):
         ),
         ('frame_results = None\nframe_results.get_forces("1", load_case="DEAD")', AttributeError),
         ('frame_results = None\nframe_results.forces("1", load_case="DEAD")', TypeError),
+        ('frame = None\nframe.is_loaded()', TypeError),
+        ('result = None\nresult.to_dict(unknown=True)', TypeError),
         (
             'from PySap2000.loads import set_point_load_force\n'
             'set_point_load_force(model, "2", "DEAD", fz=-10.0)',

@@ -48,8 +48,11 @@ def test_unfinished_case_is_reported_even_if_run_returns_zero():
 def test_failed_case_selection_does_not_run_analysis():
     m = model()
     m.Analyze.fail_selection = True
-    with pytest.raises(AnalysisError):
+    with pytest.raises(AnalysisError) as err:
         run_analysis(m, ["LIVE"])
+    assert err.value.details["return_code"] == 7
+    assert err.value.details["state_restored"] is False
+    assert "restore" in err.value.details["restoration_error"]
     assert m.Analyze.runs == 0
 
 

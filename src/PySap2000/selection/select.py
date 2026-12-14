@@ -35,7 +35,8 @@ Usage:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret
+from PySap2000.com_helper import checked_result, com_ret, read_object_members
+from PySap2000.contracts import model_operation
 
 from typing import List, Tuple, Optional
 
@@ -131,6 +132,7 @@ def previous_selection(model) -> int:
     return com_ret(model.SelectObj.PreviousSelection(), context="SelectObj.PreviousSelection")
 
 
+@model_operation(read_only=True)
 def get_selected(model) -> List[Tuple[SelectObjectType, str]]:
     """
     Get the list of selected objects
@@ -146,21 +148,10 @@ def get_selected(model) -> List[Tuple[SelectObjectType, str]]:
         for obj_type, obj_name in selected:
             print(f"{obj_type.name}: {obj_name}")
     """
-    result = model.SelectObj.GetSelected(0, [], [])
-    
-    num_items = com_data(result, 0, default=0)
-    if num_items > 0:
-        obj_types = com_data(result, 1)
-        obj_names = com_data(result, 2)
-        if obj_types and obj_names:
-            return [
-                (SelectObjectType(obj_types[i]), obj_names[i])
-                for i in range(num_items)
-            ]
-    
-    return []
+    return [(SelectObjectType(code), name) for code, name in get_selected_raw(model)]
 
 
+@model_operation(read_only=True)
 def get_selected_raw(model) -> List[Tuple[int, str]]:
     """
     Get the selected object list in raw form
@@ -176,18 +167,79 @@ def get_selected_raw(model) -> List[Tuple[int, str]]:
         for obj_type, obj_name in selected:
             print(f"Type {obj_type}: {obj_name}")
     """
-    result = model.SelectObj.GetSelected(0, [], [])
-    
-    num_items = com_data(result, 0, default=0)
-    if num_items > 0:
-        obj_types = com_data(result, 1)
-        obj_names = com_data(result, 2)
-        if obj_types and obj_names:
-            return [(obj_types[i], obj_names[i]) for i in range(num_items)]
-    
-    return []
+    return read_object_members("SelectObj.GetSelected", "selection",
+                               lambda: model.SelectObj.GetSelected(0, [], []), set(SelectObjectType))
 
 
+def _validate_selection_restorable(model, selected):
+    """Fail before a side-effecting table read if selected object types cannot be restored."""
+    from PySap2000.exceptions import COMError
+
+    interfaces = {
+        SelectObjectType.POINT: "PointObj",
+        SelectObjectType.FRAME: "FrameObj",
+        SelectObjectType.CABLE: "CableObj",
+        SelectObjectType.TENDON: "TendonObj",
+        SelectObjectType.AREA: "AreaObj",
+        SelectObjectType.SOLID: "SolidObj",
+        SelectObjectType.LINK: "LinkObj",
+    }
+    for code, name in selected:
+        interface_name = interfaces.get(SelectObjectType(code))
+        interface = getattr(model, interface_name, None) if interface_name else None
+        if not callable(getattr(interface, "SetSelected", None)):
+            raise COMError("Cannot preserve the active selection across a table read", details={
+                "operation": "SelectObj.SetSelected",
+                "object_type": code,
+                "object": name,
+                "selection_restore_supported": False,
+            })
+
+
+def _restore_selection(model, selected):
+    """Restore an exact typed selection after SAP2000 table reads clear it."""
+    from PySap2000.com_helper import com_ret
+    from PySap2000.exceptions import COMError
+
+    expected = tuple((int(code), name) for code, name in selected)
+    current = tuple(get_selected_raw(model))
+    if sorted(current) == sorted(expected):
+        return
+
+    status = com_ret(model.SelectObj.ClearSelection(), context="SelectObj.ClearSelection")
+    if status != 0:
+        raise COMError("Could not clear selection while restoring prior state", details={
+            "operation": "SelectObj.ClearSelection", "return_code": status,
+            "selection_restore_supported": False,
+        })
+
+    interfaces = {
+        SelectObjectType.POINT: ("PointObj", "PointObj.SetSelected"),
+        SelectObjectType.FRAME: ("FrameObj", "FrameObj.SetSelected"),
+        SelectObjectType.CABLE: ("CableObj", "CableObj.SetSelected"),
+        SelectObjectType.TENDON: ("TendonObj", "TendonObj.SetSelected"),
+        SelectObjectType.AREA: ("AreaObj", "AreaObj.SetSelected"),
+        SelectObjectType.SOLID: ("SolidObj", "SolidObj.SetSelected"),
+        SelectObjectType.LINK: ("LinkObj", "LinkObj.SetSelected"),
+    }
+    for code, name in expected:
+        interface_name, operation = interfaces[SelectObjectType(code)]
+        status = com_ret(getattr(model, interface_name).SetSelected(name, True), context=operation)
+        if status != 0:
+            raise COMError("Could not restore selected object", details={
+                "operation": operation, "object_type": code, "object": name,
+                "return_code": status, "selection_restore_supported": False,
+            })
+
+    actual = tuple(get_selected_raw(model))
+    if sorted(actual) != sorted(expected):
+        raise COMError("Selection restoration did not reproduce the prior state", details={
+            "operation": "SelectObj.GetSelected", "expected_selection": expected,
+            "actual_selection": actual, "selection_restore_supported": False,
+        })
+
+
+@model_operation(read_only=True)
 def get_selected_count(model) -> int:
     """
     Get the number of selected objects
@@ -198,9 +250,7 @@ def get_selected_count(model) -> int:
     Returns:
         Number of selected objects
     """
-    result = model.SelectObj.GetSelected(0, [], [])
-    
-    return com_data(result, 0, default=0)
+    return len(get_selected_raw(model))
 
 
 def get_selected_by_type(model, object_type: SelectObjectType) -> List[str]:
@@ -683,6 +733,7 @@ def select_supported_points(
     return com_ret(result)
 
 
+@model_operation(read_only=True)
 def get_selected_objects(model) -> dict:
     """
     Get the currently selected objects grouped by type
@@ -711,38 +762,7 @@ def get_selected_objects(model) -> dict:
         for area_name in selected["areas"]:
             print(area_name)
     """
-    result = model.SelectObj.GetSelected(0, [], [])
-    
-    classified = {
-        "points": [],
-        "frames": [],
-        "cables": [],
-        "tendons": [],
-        "areas": [],
-        "solids": [],
-        "links": []
-    }
-    
-    obj_types = com_data(result, 1)
-    obj_names = com_data(result, 2)
-    
-    if not obj_types or not obj_names:
-        return classified
-    
-    # Object types: 1=Point, 2=Frame, 3=Cable, 4=Tendon, 5=Area, 6=Solid, 7=Link
-    type_map = {
-        1: "points",
-        2: "frames",
-        3: "cables",
-        4: "tendons",
-        5: "areas",
-        6: "solids",
-        7: "links"
-    }
-    
-    for obj_type, obj_name in zip(obj_types, obj_names):
-        key = type_map.get(obj_type)
-        if key:
-            classified[key].append(obj_name)
-    
+    classified = {kind.name.lower() + "s": [] for kind in SelectObjectType}
+    for kind, name in get_selected(model):
+        classified[kind.name.lower() + "s"].append(name)
     return classified

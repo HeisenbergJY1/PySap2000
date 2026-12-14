@@ -1,26 +1,46 @@
-"""Validate parallel COM result arrays before constructing engineering rows."""
-from math import isfinite
-from numbers import Integral, Real
-from PySap2000.com_helper import com_ret
-from PySap2000.exceptions import ResultError
+"""Validate complete SAP result signatures before any engineering row is built."""
+from numbers import Integral
+
+from PySap2000.com_helper import com_ret, native_return_code, valid_numbers
+from PySap2000.exceptions import COMError, ResultError
 
 
-def result_count(result, *, context: str, array_indices, numeric_indices=()) -> int:
-    if com_ret(result, context=context) != 0:
-        return 0
-    if not isinstance(result, (tuple, list)) or len(result) < 2:
-        raise ResultError("Malformed result response", details={"context": context})
+def result_count(result, *, context, array_indices, string_indices=(), integer_indices=(),
+                 scalar_indices=(), step_type_index=None, allow_trailing_values=False):
+    """All remaining columns are finite doubles. SAP omits StepType for static steps."""
+    native = native_return_code(result)
+    code = com_ret(result, context=context)
+    details = {"operation": context, "context": context, "native_return_code": native,
+               "return_code": code, "malformed": native is None}
+    if code:
+        raise COMError("Native result query failed", details=details)
+
+    def invalid(message, **where):
+        raise ResultError(message, details={**details, "malformed": True, **where})
+
+    if not isinstance(result, (tuple, list)) or len(result) != len(array_indices) + len(scalar_indices) + 2:
+        invalid("Unexpected result field count")
     count = result[0]
     if isinstance(count, bool) or not isinstance(count, Integral) or count < 0:
-        raise ResultError("Invalid result count", details={"context": context, "count": count})
+        invalid("Invalid result count", count=count)
+    for index in scalar_indices:
+        if not valid_numbers(result[index]):
+            invalid("Invalid numeric result scalar", index=index)
     for index in array_indices:
-        if index >= len(result) - 1:
-            raise ResultError("Missing result array", details={"context": context, "index": index})
         values = result[index]
-        if not isinstance(values, (tuple, list)) or len(values) != count:
-            raise ResultError("Result array length does not match result count", details={"context": context, "index": index, "count": int(count)})
-        if index in numeric_indices and any(isinstance(value, bool) or not isinstance(value, Real) for value in values):
-            raise ResultError("Invalid numeric result value", details={"context": context, "index": index})
-        if any(isinstance(value, Real) and not isfinite(value) for value in values):
-            raise ResultError("Nonfinite result value", details={"context": context, "index": index})
+        if count == 0 and values is None:
+            continue
+        if (not isinstance(values, (tuple, list)) or len(values) < count
+                or (not allow_trailing_values and len(values) != count)):
+            invalid("Result array length does not match result count", index=index, count=int(count))
+        if allow_trailing_values:
+            values = values[:count]
+        if index in string_indices:
+            if any(not isinstance(v, str) and not (v is None and index == step_type_index) for v in values):
+                invalid("Invalid text result value", index=index)
+        elif index in integer_indices:
+            if any(type(v) is not int for v in values):
+                invalid("Invalid integer result value", index=index)
+        elif not all(valid_numbers(value) for value in values):
+            invalid("Invalid numeric result value", index=index)
     return int(count)

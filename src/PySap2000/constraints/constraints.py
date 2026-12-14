@@ -7,9 +7,18 @@ API path: `SapModel.ConstraintDef`
 
 from PySap2000._mutation import invalidate_table_metadata, invalidate_creation_names
 
-from PySap2000.com_helper import com_data, com_ret
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    required_names,
+    required_scalar,
+    required_values,
+    text,
+    valid_numbers,
+    vector,
+)
 
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 from .enums import ConstraintType, ConstraintAxis
 
 
@@ -24,8 +33,10 @@ def get_constraint_count(model) -> int:
     Returns:
         Constraint count.
     """
-    result = model.ConstraintDef.Count()
-    return com_data(result, 0, result)
+    return required_scalar(
+        "ConstraintDef.Count", "ConstraintDef", lambda: model.ConstraintDef.Count(),
+        validate=lambda value: type(value) is int and value >= 0,
+    )
 
 
 def get_constraint_name_list(model) -> List[str]:
@@ -35,16 +46,10 @@ def get_constraint_name_list(model) -> List[str]:
     Returns:
         List of constraint names.
     """
-    result = model.ConstraintDef.GetNameList(0, [])
-    ret = com_ret(result)
-    if ret == 0:
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-    return []
+    return required_names("ConstraintDef.GetNameList", "constraints", lambda: model.ConstraintDef.GetNameList(0, []))
 
 
-def get_constraint_type(model, name: str) -> Optional[ConstraintType]:
+def get_constraint_type(model, name: str) -> ConstraintType:
     """
     Get the constraint type.
     
@@ -52,13 +57,12 @@ def get_constraint_type(model, name: str) -> Optional[ConstraintType]:
         name: Constraint name
         
     Returns:
-        `ConstraintType`, or `None` if the query fails.
+        `ConstraintType`.
     """
-    result = model.ConstraintDef.GetConstraintType(name, 0)
-    ret = com_ret(result)
-    if ret == 0:
-        return ConstraintType(com_data(result, 0))
-    return None
+    value, = required_values("ConstraintDef.GetConstraintType", name,
+                             lambda: model.ConstraintDef.GetConstraintType(name, 0),
+                             lambda v: type(v) is int and v in set(ConstraintType))
+    return ConstraintType(value)
 
 
 def change_constraint_name(model, old_name: str, new_name: str) -> bool:
@@ -94,7 +98,7 @@ def delete_constraint(model, name: str) -> bool:
 def get_diaphragm(
     model,
     name: str
-) -> Optional[Tuple[ConstraintAxis, str]]:
+) -> Tuple[ConstraintAxis, str]:
     """
     Get a diaphragm constraint definition.
     
@@ -102,15 +106,14 @@ def get_diaphragm(
         name: Constraint name
         
     Returns:
-        Tuple `(axis, csys)`, or `None` if the query fails.
+        Tuple `(axis, csys)`.
         - `axis`: axis normal to the diaphragm plane
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetDiaphragm(name, 0, "")
-    ret = com_ret(result)
-    if ret == 0:
-        return (ConstraintAxis(com_data(result, 0)), com_data(result, 1))
-    return None
+    axis, csys = required_values("ConstraintDef.GetDiaphragm", name,
+                                 lambda: model.ConstraintDef.GetDiaphragm(name, 0, ""),
+                                 lambda v: type(v) is int and v in set(ConstraintAxis), text)
+    return ConstraintAxis(axis), csys
 
 
 def set_diaphragm(
@@ -143,7 +146,7 @@ def set_diaphragm(
 def get_body(
     model,
     name: str
-) -> Optional[Tuple[List[bool], str]]:
+) -> Tuple[List[bool], str]:
     """
     Get a body constraint definition.
     
@@ -151,16 +154,14 @@ def get_body(
         name: Constraint name
         
     Returns:
-        Tuple `(dof_values, csys)`, or `None` if the query fails.
+        Tuple `(dof_values, csys)`.
         - `dof_values`: boolean list `[UX, UY, UZ, RX, RY, RZ]`
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetBody(name, [], "")
-    ret = com_ret(result)
-    if ret == 0:
-        values = list(com_data(result, 0)) if com_data(result, 0) else [False] * 6
-        return (values, com_data(result, 1))
-    return None
+    values, csys = required_values("ConstraintDef.GetBody", name,
+                                      lambda: model.ConstraintDef.GetBody(name, [], ""),
+                                      vector(6, boolean), text)
+    return list(values), csys
 
 
 def set_body(
@@ -195,7 +196,7 @@ def set_body(
 def get_equal(
     model,
     name: str
-) -> Optional[Tuple[List[bool], str]]:
+) -> Tuple[List[bool], str]:
     """
     Get an equal-displacement constraint definition.
     
@@ -203,17 +204,14 @@ def get_equal(
         name: Constraint name
         
     Returns:
-        Tuple `(dof_values, csys)`, or `None` if the query fails.
+        Tuple `(dof_values, csys)`.
         - `dof_values`: boolean list `[UX, UY, UZ, RX, RY, RZ]`
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetEqual(name, (False,)*6, "")
-    values = com_data(result, 0)
-    csys = com_data(result, 1)
-    # Some SAP2000 versions return `ret=1` even when the data is valid.
-    if values and len(values) >= 6:
-        return (list(values), csys if csys else "Global")
-    return None
+    values, csys = required_values("ConstraintDef.GetEqual", name,
+                                      lambda: model.ConstraintDef.GetEqual(name, (False,) * 6, ""),
+                                      vector(6, boolean), text)
+    return list(values), csys
 
 
 def set_equal(
@@ -248,7 +246,7 @@ def set_equal(
 def get_local(
     model,
     name: str
-) -> Optional[List[bool]]:
+) -> List[bool]:
     """
     Get a local constraint definition.
     
@@ -256,18 +254,15 @@ def get_local(
         name: Constraint name
         
     Returns:
-        Boolean list `[U1, U2, U3, R1, R2, R3]`, or `None` if the query fails.
+        Boolean list `[U1, U2, U3, R1, R2, R3]`.
         
     Note:
         Local constraints use the joint local coordinate system and do not
         require an explicit coordinate system.
     """
-    result = model.ConstraintDef.GetLocal(name, [])
-    ret = com_ret(result)
-    if ret == 0:
-        values = com_data(result, 0)
-        return list(values) if values else [False] * 6
-    return None
+    values, = required_values("ConstraintDef.GetLocal", name,
+                              lambda: model.ConstraintDef.GetLocal(name, []), vector(6, boolean))
+    return list(values)
 
 
 def set_local(
@@ -303,7 +298,7 @@ def set_local(
 def get_beam(
     model,
     name: str
-) -> Optional[Tuple[ConstraintAxis, str]]:
+) -> Tuple[ConstraintAxis, str]:
     """
     Get a beam constraint definition.
     
@@ -311,15 +306,14 @@ def get_beam(
         name: Constraint name
         
     Returns:
-        Tuple `(axis, csys)`, or `None` if the query fails.
+        Tuple `(axis, csys)`.
         - `axis`: direction parallel to the beam axis
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetBeam(name, 0, "")
-    ret = com_ret(result)
-    if ret == 0:
-        return (ConstraintAxis(com_data(result, 0)), com_data(result, 1))
-    return None
+    axis, csys = required_values("ConstraintDef.GetBeam", name,
+                                 lambda: model.ConstraintDef.GetBeam(name, 0, ""),
+                                 lambda v: type(v) is int and v in set(ConstraintAxis), text)
+    return ConstraintAxis(axis), csys
 
 
 def set_beam(
@@ -352,7 +346,7 @@ def set_beam(
 def get_plate(
     model,
     name: str
-) -> Optional[Tuple[ConstraintAxis, str]]:
+) -> Tuple[ConstraintAxis, str]:
     """
     Get a plate constraint definition.
     
@@ -360,15 +354,14 @@ def get_plate(
         name: Constraint name
         
     Returns:
-        Tuple `(axis, csys)`, or `None` if the query fails.
+        Tuple `(axis, csys)`.
         - `axis`: axis normal to the plate plane
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetPlate(name, 0, "")
-    ret = com_ret(result)
-    if ret == 0:
-        return (ConstraintAxis(com_data(result, 0)), com_data(result, 1))
-    return None
+    axis, csys = required_values("ConstraintDef.GetPlate", name,
+                                 lambda: model.ConstraintDef.GetPlate(name, 0, ""),
+                                 lambda v: type(v) is int and v in set(ConstraintAxis), text)
+    return ConstraintAxis(axis), csys
 
 
 def set_plate(
@@ -401,7 +394,7 @@ def set_plate(
 def get_rod(
     model,
     name: str
-) -> Optional[Tuple[ConstraintAxis, str]]:
+) -> Tuple[ConstraintAxis, str]:
     """
     Get a rod constraint definition.
     
@@ -409,15 +402,14 @@ def get_rod(
         name: Constraint name
         
     Returns:
-        Tuple `(axis, csys)`, or `None` if the query fails.
+        Tuple `(axis, csys)`.
         - `axis`: direction parallel to the rod axis
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetRod(name, 0, "")
-    ret = com_ret(result)
-    if ret == 0:
-        return (ConstraintAxis(com_data(result, 0)), com_data(result, 1))
-    return None
+    axis, csys = required_values("ConstraintDef.GetRod", name,
+                                 lambda: model.ConstraintDef.GetRod(name, 0, ""),
+                                 lambda v: type(v) is int and v in set(ConstraintAxis), text)
+    return ConstraintAxis(axis), csys
 
 
 def set_rod(
@@ -450,7 +442,7 @@ def set_rod(
 def get_weld(
     model,
     name: str
-) -> Optional[Tuple[List[bool], float, str]]:
+) -> Tuple[List[bool], float, str]:
     """
     Get a weld constraint definition.
     
@@ -458,17 +450,16 @@ def get_weld(
         name: Constraint name
         
     Returns:
-        Tuple `(dof_values, tolerance, csys)`, or `None` if the query fails.
+        Tuple `(dof_values, tolerance, csys)`.
         - `dof_values`: boolean list `[UX, UY, UZ, RX, RY, RZ]`
         - `tolerance`: weld tolerance
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetWeld(name, [], 0.0, "")
-    ret = com_ret(result)
-    if ret == 0:
-        values = list(com_data(result, 0)) if com_data(result, 0) else [False] * 6
-        return (values, com_data(result, 1), com_data(result, 2))
-    return None
+    values, tolerance, csys = required_values(
+        "ConstraintDef.GetWeld", name, lambda: model.ConstraintDef.GetWeld(name, [], 0.0, ""),
+        vector(6, boolean), valid_numbers, text,
+    )
+    return list(values), tolerance, csys
 
 
 def set_weld(
@@ -505,7 +496,7 @@ def set_weld(
 def get_line(
     model,
     name: str
-) -> Optional[Tuple[List[bool], str]]:
+) -> Tuple[List[bool], str]:
     """
     Get a line constraint definition.
     
@@ -513,16 +504,14 @@ def get_line(
         name: Constraint name
         
     Returns:
-        Tuple `(dof_values, csys)`, or `None` if the query fails.
+        Tuple `(dof_values, csys)`.
         - `dof_values`: boolean list `[UX, UY, UZ, RX, RY, RZ]`
         - `csys`: coordinate system name
     """
-    result = model.ConstraintDef.GetLine(name, [], "")
-    ret = com_ret(result)
-    if ret == 0:
-        values = list(com_data(result, 0)) if com_data(result, 0) else [False] * 6
-        return (values, com_data(result, 1))
-    return None
+    values, csys = required_values("ConstraintDef.GetLine", name,
+                                      lambda: model.ConstraintDef.GetLine(name, [], ""),
+                                      vector(6, boolean), text)
+    return list(values), csys
 
 
 def set_line(
@@ -561,10 +550,4 @@ def get_special_rigid_diaphragm_list(model) -> List[str]:
     Returns:
         List of rigid diaphragm constraint names.
     """
-    result = model.ConstraintDef.GetSpecialRigidDiaphragmList(0, [])
-    ret = com_ret(result)
-    if ret == 0:
-        names = com_data(result, 1)
-        if names:
-            return list(names)
-    return []
+    return required_names("ConstraintDef.GetSpecialRigidDiaphragmList", "constraints", lambda: model.ConstraintDef.GetSpecialRigidDiaphragmList(0, []))

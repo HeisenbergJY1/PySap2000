@@ -41,21 +41,29 @@ Usage:
     link = Link.get_by_name(model, "1")
 """
 
-from PySap2000._creation import creation_names
-
-from PySap2000.com_helper import com_data, com_ret, commit_write, propagate_com_error
-from PySap2000.structure_core._state import fields, guid_state, link_fd_state
-
-
-
 from dataclasses import dataclass, field
-from typing import Optional, List, Tuple, Union, ClassVar
+from typing import ClassVar, List, Optional, Tuple, Union
 
-from PySap2000.link.enums import (
-    LinkType, LinkDirectionalType, LinkItemType, AxisVectorOption
-)
+from PySap2000._creation import creation_names, creation_write, invalidate_creation_names
+from PySap2000._names import NameInput, normalize_names
+from PySap2000._loaded import LoadedFields, fresh_read
 from PySap2000._mutation import invalidate_table_metadata
-from PySap2000._creation import invalidate_creation_names
+from PySap2000.batch import CreateSkip
+from PySap2000.com_helper import (
+    boolean,
+    com_ret,
+    commit_write,
+    propagate_com_error,
+    read_groups,
+    read_name_list,
+    required_fields,
+    required_values,
+    text,
+    valid_name,
+)
+from PySap2000.contracts import model_operation
+from PySap2000.link.enums import AxisVectorOption, LinkDirectionalType, LinkItemType, LinkType
+from PySap2000.structure_core._state import fields, guid_state, link_fd_state
 
 
 @dataclass
@@ -94,7 +102,7 @@ class LinkLocalAxesAdvanced:
 
 
 @dataclass
-class Link:
+class Link(LoadedFields):
     """
     Link element data object.
 
@@ -173,7 +181,7 @@ class Link:
                 existing = creation_names(model, self._object_type)
                 if user_name in existing:
                     _log.warning(f"Link '{user_name}' already exists, skipped")
-                    return -1
+                    return CreateSkip.ALREADY_EXISTS
             except Exception as _com_exc:
                 propagate_com_error(_com_exc, context="structure_core/link.py")
                 pass
@@ -181,16 +189,11 @@ class Link:
         # Create by coordinates
         if self.start_x is not None:
             invalidate_table_metadata(model)
-            result = model.LinkObj.AddByCoord(
+            return creation_write(lambda: model.LinkObj.AddByCoord(
                 self.start_x, self.start_y or 0, self.start_z or 0,
                 self.end_x or 0, self.end_y or 0, self.end_z or 0,
                 "", self.is_single_joint, prop, user_name, self.coordinate_system
-            )
-            assigned_name = com_data(result, 0)
-            ret = com_ret(result)
-            if ret == 0 and assigned_name:
-                self.no = assigned_name
-            return ret
+            ), context="LinkObj.AddByCoord", assign_to=self)
         
         # Create by point names
         if self.start_point is not None:
@@ -198,43 +201,35 @@ class Link:
             point2 = str(self.end_point) if self.end_point is not None and self.end_point != "" and not self.is_single_joint else ""
             
             invalidate_table_metadata(model)
-            result = model.LinkObj.AddByPoint(
+            return creation_write(lambda: model.LinkObj.AddByPoint(
                 point1, point2, "", self.is_single_joint, prop, user_name
-            )
-            assigned_name = com_data(result, 0)
-            ret = com_ret(result)
-            if ret == 0 and assigned_name:
-                self.no = assigned_name
-            return ret
+            ), context="LinkObj.AddByPoint", assign_to=self)
         
         from PySap2000.exceptions import LinkError
         raise LinkError("Link creation requires points or coordinates")
     
-    def _get(self, model) -> 'Link':
+    @classmethod
+    @model_operation(read_only=True)
+    def get_basic(cls, model, name: str) -> 'Link':
+        """Read only connectivity and property assignment, without optional detail or calculations."""
+        return cls(no=name)._get(model, include_details=False)
+
+    @fresh_read
+    def _get(self, model, *, include_details: bool = True) -> 'Link':
         """Fetch link-object data from SAP2000"""
         no_str = str(self.no)
         
-        # Get endpoints
-        result = model.LinkObj.GetPoints(no_str, "", "")
-        self.start_point = com_data(result, 0)
-        point2 = com_data(result, 1)
-        ret = com_ret(result)
-        
-        if point2 == "" or point2 is None or point2 == self.start_point:
-            self.is_single_joint = True
-            self.end_point = point2 if point2 != self.start_point else None
-        else:
-            self.is_single_joint = False
-            self.end_point = point2
-        
-        if ret != 0:
-            from PySap2000.exceptions import LinkError
-            raise LinkError(f"Failed to get endpoints for Link '{no_str}', ret={ret}")
-        
-        # Get properties
-        result = model.LinkObj.GetProperty(no_str, "")
-        self.property_name = com_data(result, 0, "")
-        
+        start, end = required_fields("LinkObj.GetPoints", no_str, lambda: model.LinkObj.GetPoints(no_str, "", ""),
+                                     2, validate=lambda a, b: valid_name(a) and (b is None or isinstance(b, str)))
+        prop, = required_fields("LinkObj.GetProperty", no_str, lambda: model.LinkObj.GetProperty(no_str, ""),
+                                1, validate=valid_name)
+        self.start_point, self.end_point = start, end if end != start else None
+        self.is_single_joint = not end or end == start
+        self.property_name = prop
+        self._mark_loaded("start_point", "end_point", "is_single_joint", "property_name")
+
+        if not include_details:
+            return self
         # Get frequency-dependent property
         self._get_property_fd(model)
         
@@ -272,37 +267,22 @@ class Link:
     
     def _get_local_axes(self, model):
         """Get local-axis angle."""
-        try:
-            result = model.LinkObj.GetLocalAxes(str(self.no), 0.0, False)
-            self.local_axis_angle = com_data(result, 0, 0.0)
-            self.advanced_axes = com_data(result, 1, False)
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/link.py")
-            pass
+        from PySap2000.link.local_axes import get_link_local_axes
+        axes = get_link_local_axes(model, str(self.no))
+        self.local_axis_angle, self.advanced_axes = axes.angle, axes.advanced
+        self._mark_loaded("local_axis_angle", "advanced_axes")
     
     def _get_property_fd(self, model):
         """Get frequency-dependent property."""
-        try:
-            result = model.LinkObj.GetPropertyFD(str(self.no), "")
-            prop_name = com_data(result, 0)
-            if prop_name and prop_name != "None":
-                self.fd_property_name = prop_name
-            else:
-                self.fd_property_name = None
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/link.py")
-            self.fd_property_name = None
+        from PySap2000.link.property import get_link_property_fd
+        self.fd_property_name = get_link_property_fd(model, str(self.no))
+        self._mark_loaded("fd_property_name")
     
     def _get_guid(self, model):
         """Get GUID"""
-        try:
-            result = model.LinkObj.GetGUID(str(self.no), "")
-            guid = com_data(result, 0)
-            if guid is not None:
-                self.guid = guid
-        except Exception as _com_exc:
-            propagate_com_error(_com_exc, context="structure_core/link.py")
-            pass
+        name = str(self.no)
+        self.guid, = required_values("LinkObj.GetGUID", name, lambda: model.LinkObj.GetGUID(name, ""), valid_name)
+        self._mark_loaded("guid")
     
     # ==================== Static methods ====================
     
@@ -312,24 +292,16 @@ class Link:
         return model.LinkObj.Count()
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_name_list(model) -> List[str]:
         """Get all link-object names"""
-        result = model.LinkObj.GetNameList(0, [])
-        count = com_data(result, 0, 0)
-        names = com_data(result, 1)
-        if count > 0 and names:
-            return list(names)
-        return []
+        return read_name_list(model, "LinkObj")
     
     @staticmethod
+    @model_operation(read_only=True)
     def get_property_name_list(model) -> List[str]:
         """Get all link-property names."""
-        result = model.PropLink.GetNameList(0, [])
-        count = com_data(result, 0, 0)
-        names = com_data(result, 1)
-        if count > 0 and names:
-            return list(names)
-        return []
+        return read_name_list(model, "PropLink")
 
     
     # ==================== Class methods ====================
@@ -348,7 +320,7 @@ class Link:
         return link
     
     @classmethod
-    def get_all(cls, model, names: List[str] = None) -> List['Link']:
+    def get_all(cls, model, names: Optional[NameInput] = None) -> List['Link']:
         """
         Get all link objects
         
@@ -359,7 +331,7 @@ class Link:
         """
         if names is None:
             names = cls.get_name_list(model)
-        return [cls.get_by_name(model, name) for name in names]
+        return [cls.get_by_name(model, name) for name in normalize_names(names)]
     
     # ==================== Instance methods ====================
     
@@ -369,7 +341,8 @@ class Link:
         name = str(self.no)
         invalidate_table_metadata(model)
         return commit_write(self, lambda: model.LinkObj.SetProperty(str(self.no), property_name),
-                            lambda: fields(api.GetProperty(name), ("property_name",), "GetProperty"), context="LinkObj.SetProperty")
+                            lambda: fields(api.GetProperty(name), ("property_name",), "GetProperty"), context="LinkObj.SetProperty",
+                            expected={"property_name": property_name})
     
     def set_guid(self, model, guid: str) -> int:
         """Set GUID."""
@@ -410,7 +383,8 @@ class Link:
         name = str(self.no)
         invalidate_table_metadata(model)
         return commit_write(self, lambda: model.LinkObj.SetLocalAxes(str(self.no), angle, int(item_type)),
-                            lambda: fields(api.GetLocalAxes(name), ("local_axis_angle", "advanced_axes"), "GetLocalAxes"), context="LinkObj.SetLocalAxes", item_type=item_type)
+                            lambda: fields(api.GetLocalAxes(name), ("local_axis_angle", "advanced_axes"), "GetLocalAxes"), context="LinkObj.SetLocalAxes", item_type=item_type,
+                            expected={"local_axis_angle": angle})
     
     def get_property_fd(self, model) -> Optional[str]:
         """
@@ -444,7 +418,8 @@ class Link:
         name = str(self.no)
         invalidate_table_metadata(model)
         return commit_write(self, lambda: model.LinkObj.SetPropertyFD(str(self.no), prop_name, int(item_type)),
-                            lambda: link_fd_state(api, name), context="LinkObj.SetPropertyFD", item_type=item_type)
+                            lambda: link_fd_state(api, name), context="LinkObj.SetPropertyFD", item_type=item_type,
+                            expected={"fd_property_name": None if prop_name == "None" else prop_name})
 
     
     # ==================== Advanced local-axis methods ====================
@@ -459,28 +434,8 @@ class Link:
         Returns:
             LinkLocalAxesAdvanced data object
         """
-        result = model.LinkObj.GetLocalAxesAdvanced(
-            str(self.no), False, 0, "", [], [], [], 0, 0, "", [], [], []
-        )
-        
-        if com_data(result, 0) is not None:
-            return LinkLocalAxesAdvanced(
-                link_name=str(self.no),
-                active=com_data(result, 0, False),
-                ax_vect_opt=com_data(result, 1, 1),
-                ax_csys=com_data(result, 2) or "Global",
-                ax_dir=list(com_data(result, 3, [0, 0])),
-                ax_pt=list(com_data(result, 4, ["", ""])),
-                ax_vect=list(com_data(result, 5, [0.0, 0.0, 0.0])),
-                plane2=com_data(result, 6, 12),
-                pl_vect_opt=com_data(result, 7, 1),
-                pl_csys=com_data(result, 8) or "Global",
-                pl_dir=list(com_data(result, 9, [0, 0])),
-                pl_pt=list(com_data(result, 10, ["", ""])),
-                pl_vect=list(com_data(result, 11, [0.0, 0.0, 0.0]))
-            )
-        
-        return LinkLocalAxesAdvanced(link_name=str(self.no))
+        from PySap2000.link.local_axes import get_link_local_axes_advanced
+        return LinkLocalAxesAdvanced(**vars(get_link_local_axes_advanced(model, str(self.no))))
     
     def set_local_axes_advanced(
         self, 
@@ -575,7 +530,7 @@ class Link:
     
     # ==================== Analysis-element methods ====================
     
-    def get_elm(self, model) -> Optional[str]:
+    def get_elm(self, model) -> str:
         """
         Get analysis-element name
         
@@ -583,15 +538,10 @@ class Link:
         Note: Each `Link` object maps to one analysis element, so a single string is returned
         
         Returns:
-            Analysis-element name, or `None` on failure
+            Analysis-element name
         """
-        result = model.LinkObj.GetElm(str(self.no), "")
-        
-        ret = com_ret(result)
-        if ret == 0:
-            return com_data(result, 0)
-        
-        return None
+        name = str(self.no)
+        return required_values("LinkObj.GetElm", name, lambda: model.LinkObj.GetElm(name, ""), text)[0]
     
     # ==================== Transformation-matrix methods ====================
     
@@ -606,20 +556,17 @@ class Link:
         Returns:
             3x3 transformation matrix (9values)
         """
-        result = model.LinkObj.GetTransformationMatrix(str(self.no), [], is_global)
-        
-        matrix = com_data(result, 0)
-        if matrix:
-            return list(matrix)
-        
-        return [1, 0, 0, 0, 1, 0, 0, 0, 1]
+        from PySap2000.link.local_axes import get_link_transformation_matrix
+        return list(get_link_transformation_matrix(model, str(self.no), is_global))
     
     # ==================== Selection methods ====================
     
     def get_selected(self, model) -> bool:
         """Get selection state"""
-        result = model.LinkObj.GetSelected(str(self.no), False)
-        return com_data(result, 0, False)
+        name = str(self.no)
+        self.selected, = required_values("LinkObj.GetSelected", name, lambda: model.LinkObj.GetSelected(name, False), boolean)
+        self._mark_loaded("selected")
+        return self.selected
     
     def set_selected(
         self, 
@@ -635,12 +582,7 @@ class Link:
     
     def get_group_assign(self, model) -> List[str]:
         """Get group assignments"""
-        result = model.LinkObj.GetGroupAssign(str(self.no), 0, [])
-        num_groups = com_data(result, 0, 0)
-        groups = com_data(result, 1)
-        if num_groups > 0 and groups:
-            return list(groups)
-        return []
+        return read_groups(model, "LinkObj", self.no)
     
     def set_group_assign(
         self, 

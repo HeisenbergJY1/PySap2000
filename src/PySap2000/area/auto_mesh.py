@@ -6,14 +6,11 @@ Wraps SAP2000 `AreaObj` automatic meshing APIs.
 """
 
 from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.com_helper import com_ret, required_fields, valid_numbers
+from PySap2000.contracts import model_operation
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
-
-
-from typing import Optional
-
-from .enums import AreaMeshType, ItemType
 from .data_classes import AreaAutoMeshData
+from .enums import AreaMeshType, ItemType
 
 
 def set_area_auto_mesh(
@@ -123,56 +120,23 @@ def set_area_auto_mesh_data(
     ), context="AreaObj.SetAutoMesh")
 
 
-def get_area_auto_mesh(
-    model,
-    area_name: str
-) -> Optional[AreaAutoMeshData]:
-    """
-    Get automatic meshing settings for an area object.
-    
-    Args:
-        model: SAP2000 SapModel object
-        area_name: Area object name
-        
-    Returns:
-        `AreaAutoMeshData`, or `None` if the query fails.
-        
-    Example:
-        data = get_area_auto_mesh(model, "1")
-        if data:
-            print(f"Mesh type: {data.mesh_type}")
-            print(f"Divisions: {data.n1} x {data.n2}")
-    """
-    try:
-        result = model.AreaObj.GetAutoMesh(
-            str(area_name), 0, 0, 0, 0.0, 0.0, False, False, False, 0.0, 0.0,
-            False, False, False, False, "", False, 0.0
-        )
-        mesh_type_val = com_data(result, 0)
-        if mesh_type_val is not None:
-            return AreaAutoMeshData(
-                mesh_type=AreaMeshType(mesh_type_val) if mesh_type_val is not None else AreaMeshType.NO_MESH,
-                n1=com_data(result, 1, 2) or 2,
-                n2=com_data(result, 2, 2) or 2,
-                max_size1=com_data(result, 3, 0.0) or 0.0,
-                max_size2=com_data(result, 4, 0.0) or 0.0,
-                point_on_edge_from_line=com_data(result, 5, False) or False,
-                point_on_edge_from_point=com_data(result, 6, False) or False,
-                extend_cookie_cut_lines=com_data(result, 7, False) or False,
-                rotation=com_data(result, 8, 0.0) or 0.0,
-                max_size_general=com_data(result, 9, 0.0) or 0.0,
-                local_axes_on_edge=com_data(result, 10, False) or False,
-                local_axes_on_face=com_data(result, 11, False) or False,
-                restraints_on_edge=com_data(result, 12, False) or False,
-                restraints_on_face=com_data(result, 13, False) or False,
-                group=com_data(result, 14, "ALL") or "ALL",
-                sub_mesh=com_data(result, 15, False) or False,
-                sub_mesh_size=com_data(result, 16, 0.0) or 0.0
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="area/auto_mesh.py")
-        pass
-    return None
+@model_operation(read_only=True)
+def get_area_auto_mesh(model, area_name: str) -> AreaAutoMeshData:
+    """All 17 automatic mesh settings, including zeros and inactive options."""
+    name = str(area_name)
+
+    def valid(*v):
+        return (all(type(x) is int for x in v[:3]) and v[0] in set(AreaMeshType)
+                and valid_numbers(v[3], v[4], v[8], v[9], v[16]) and isinstance(v[14], str)
+                and all(type(v[i]) is bool for i in (5, 6, 7, 10, 11, 12, 13, 15)))
+
+    kind, *values = required_fields(
+        "AreaObj.GetAutoMesh", name,
+        lambda: model.AreaObj.GetAutoMesh(name, 0, 0, 0, 0.0, 0.0, False, False, False, 0.0, 0.0,
+                                          False, False, False, False, "", False, 0.0),
+        17, validate=valid,
+    )
+    return AreaAutoMeshData(AreaMeshType(kind), *values)
 
 
 def is_area_meshed(

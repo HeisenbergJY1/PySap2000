@@ -12,10 +12,10 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import checked_result, com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import checked_result, com_ret, required_values, vector
 
 
-from typing import Tuple, Optional
+from typing import Tuple
 from .enums import ItemType
 from .data_classes import FrameModifierData
 
@@ -102,7 +102,7 @@ def set_frame_modifiers_tuple(
 def get_frame_modifiers(
     model,
     frame_name: str
-) -> Optional[FrameModifierData]:
+) -> FrameModifierData:
     """
     Get frame section modifiers as a structured object.
     
@@ -111,28 +111,20 @@ def get_frame_modifiers(
         frame_name: Frame object name
     
     Returns:
-        A `FrameModifierData` instance, or `None` if unavailable.
+        A `FrameModifierData` instance.
     
     Example:
         modifiers = get_frame_modifiers(model, "1")
         if modifiers:
             print(f"I33 modifier: {modifiers.inertia_33}")
     """
-    try:
-        result = model.FrameObj.GetModifiers(str(frame_name), [0.0] * 8)
-        values = com_data(result, 0)
-        if values and len(values) >= 8:
-            return FrameModifierData.from_tuple(str(frame_name), tuple(values))
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/modifier.py")
-        pass
-    return None
+    return FrameModifierData.from_tuple(str(frame_name), get_frame_modifiers_tuple(model, frame_name))
 
 
 def get_frame_modifiers_tuple(
     model,
     frame_name: str
-) -> Optional[Tuple[float, ...]]:
+) -> Tuple[float, ...]:
     """
     Get frame section modifiers as a tuple.
     
@@ -141,22 +133,17 @@ def get_frame_modifiers_tuple(
         frame_name: Frame object name
     
     Returns:
-        Tuple of 8 modifier values, or `None` if unavailable.
+        Tuple of 8 modifier values.
     
     Example:
         modifiers = get_frame_modifiers_tuple(model, "1")
         if modifiers:
             print(f"Modifiers: {modifiers}")
     """
-    try:
-        result = model.FrameObj.GetModifiers(str(frame_name), [0.0] * 8)
-        values = com_data(result, 0)
-        if values:
-            return tuple(values)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="frame/modifier.py")
-        pass
-    return None
+    name = str(frame_name)
+    values, = required_values("FrameObj.GetModifiers", name,
+                              lambda: model.FrameObj.GetModifiers(name, [0.0] * 8), vector(8))
+    return tuple(values)
 
 
 def delete_frame_modifiers(

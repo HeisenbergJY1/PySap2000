@@ -10,10 +10,9 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, integer, required_values, text, valid_numbers
 
 
-from typing import Optional
 from .enums import (
     ItemType, 
     PanelZonePropType, 
@@ -90,7 +89,7 @@ def set_point_panel_zone(
 def get_point_panel_zone(
     model,
     point_name: str
-) -> Optional[PanelZoneData]:
+) -> PanelZoneData:
     """
     Return panel-zone settings for a point.
     
@@ -99,31 +98,19 @@ def get_point_panel_zone(
         point_name: Point name
     
     Returns:
-        `PanelZoneData`, or `None` when unavailable
+        `PanelZoneData`
     
     Example:
         pz = get_point_panel_zone(model, "5")
         if pz:
             print(f"Panel-zone type: {pz.prop_type}")
     """
-    try:
-        result = model.PointObj.GetPanelZone(str(point_name))
-        ret = com_ret(result)
-        if ret == 0:
-            return PanelZoneData(
-                prop_type=PanelZonePropType(com_data(result, 0)),
-                thickness=com_data(result, 1, 0.0),
-                k1=com_data(result, 2, 0.0),
-                k2=com_data(result, 3, 0.0),
-                link_prop=com_data(result, 4, ""),
-                connectivity=PanelZoneConnectivity(com_data(result, 5)),
-                local_axis_from=PanelZoneLocalAxisFrom(com_data(result, 6)),
-                local_axis_angle=com_data(result, 7, 0.0)
-            )
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/panel_zone.py")
-        pass
-    return None
+    name = str(point_name)
+    v = required_values("PointObj.GetPanelZone", name, lambda: model.PointObj.GetPanelZone(name),
+                        integer, valid_numbers, valid_numbers, valid_numbers, text, integer, integer, valid_numbers)
+    return PanelZoneData(prop_type=PanelZonePropType(v[0]), thickness=v[1], k1=v[2], k2=v[3], link_prop=v[4],
+                         connectivity=PanelZoneConnectivity(v[5]), local_axis_from=PanelZoneLocalAxisFrom(v[6]),
+                         local_axis_angle=v[7])
 
 
 def delete_point_panel_zone(

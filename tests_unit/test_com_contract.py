@@ -25,10 +25,30 @@ def test_strict_failure_has_structured_diagnostics(monkeypatch):
     assert raised.value.details["context"] == "FrameObj.SetSection(frame=F1)"
 
 
-@pytest.mark.parametrize("index", [-8, 3, 9])
-def test_data_out_of_range_returns_default(index):
-    assert com_data(("value", 0), index, "missing") == "missing"
+@pytest.mark.parametrize("index", [-8, 1, 3, 9])
+def test_data_out_of_range_and_status_slot_are_malformed(index):
+    from PySap2000.exceptions import COMError
+    with pytest.raises(COMError) as error:
+        com_data(("value", 0), index, "missing")
+    assert error.value.details["malformed"] is True
 
 
-def test_data_negative_indices_retain_normal_sequence_semantics():
-    assert com_data(("value", 0), -1) == 0
+def test_com_data_never_returns_failed_output_or_uses_default(monkeypatch):
+    from PySap2000.exceptions import COMError
+    monkeypatch.setattr(config, "strict_mode", False)
+    with pytest.raises(COMError) as error:
+        com_data(("stale", 9), 0, "fallback")
+    assert error.value.details["native_return_code"] == 9
+
+
+def test_com_data_rejects_missing_or_malformed_status_even_with_default():
+    from PySap2000.exceptions import COMError
+    for raw in (("value",), ("value", None), None, "value"):
+        with pytest.raises(COMError):
+            com_data(raw, 0, "fallback")
+
+
+def test_com_data_keeps_negative_data_indices_but_not_the_status_slot():
+    assert com_data(("first", "second", 0), -2) == "second"
+    with pytest.raises(Exception):
+        com_data(("value", 0), -1)

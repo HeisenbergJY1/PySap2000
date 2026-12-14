@@ -70,6 +70,7 @@ class AreaFace(IntEnum):
 
 class PlaneRefVectorOption(IntEnum):
     """Plane reference-vector option."""
+    INACTIVE = 0              # Native placeholder when advanced axes are disabled
     COORDINATE_DIRECTION = 1  # Coordinate direction
     TWO_JOINTS = 2            # Two joints
     USER_VECTOR = 3           # User vector

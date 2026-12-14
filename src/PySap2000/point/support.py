@@ -12,7 +12,8 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import com_ret, required_fields
+from PySap2000.contracts import model_operation
 
 
 from typing import Tuple, Optional, List
@@ -88,10 +89,11 @@ def set_point_restraint(
     return com_ret(result)
 
 
+@model_operation(read_only=True)
 def get_point_restraint(
     model,
     point_name: str
-) -> Optional[Tuple[bool, bool, bool, bool, bool, bool]]:
+) -> Tuple[bool, bool, bool, bool, bool, bool]:
     """
     Return the point restraint state.
     
@@ -100,23 +102,20 @@ def get_point_restraint(
         point_name: Point name
     
     Returns:
-        Restraint tuple `(U1, U2, U3, R1, R2, R3)`, or `None` on failure
+        Restraint tuple `(U1, U2, U3, R1, R2, R3)`; invalid reads raise `COMError`
     
     Example:
         restraints = get_point_restraint(model, "1")
         if restraints:
             print(f"U1 restrained: {restraints[0]}, U2 restrained: {restraints[1]}")
     """
-    try:
-        result = model.PointObj.GetRestraint(str(point_name))
-        restraints = com_data(result, 0)
-        ret = com_ret(result)
-        if ret == 0 and restraints:
-            return tuple(restraints)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="point/support.py")
-        pass
-    return None
+    name = str(point_name)
+    flags, = required_fields(
+        "PointObj.GetRestraint", name, lambda: model.PointObj.GetRestraint(name), 1,
+        validate=lambda row: isinstance(row, (list, tuple)) and len(row) == 6
+        and all(type(value) is bool for value in row),
+    )
+    return tuple(flags)
 
 
 def get_point_support_type(
@@ -139,10 +138,9 @@ def get_point_support_type(
             print("This is a fixed support")
     """
     restraints = get_point_restraint(model, point_name)
-    if restraints:
-        for support_type, expected in SUPPORT_RESTRAINTS.items():
-            if restraints == expected:
-                return support_type
+    for support_type, expected in SUPPORT_RESTRAINTS.items():
+        if restraints == expected:
+            return support_type
     return None
 
 

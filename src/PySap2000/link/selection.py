@@ -9,9 +9,10 @@ SAP2000 API:
 - LinkObj.GetSelected(Name, Selected)
 """
 
+from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import boolean, com_ret, required_values
 
 
 from typing import List
@@ -61,13 +62,8 @@ def get_link_selected(
         if get_link_selected(model, "1"):
             print("The link is selected")
     """
-    try:
-        result = model.LinkObj.GetSelected(str(link_name), False)
-        return com_data(result, 0, False)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="link/selection.py")
-        pass
-    return False
+    name = str(link_name)
+    return required_values("LinkObj.GetSelected", name, lambda: model.LinkObj.GetSelected(name, False), boolean)[0]
 
 
 def select_link(
@@ -91,14 +87,14 @@ def deselect_link(
 def select_links(model, link_names: List[str]) -> int:
     """Select multiple link objects."""
     from PySap2000.com_helper import run_write_steps
-    steps = [(name, lambda n=name: set_link_selected(model, n, True)) for name in link_names]
+    steps = [(name, lambda n=name: set_link_selected(model, n, True)) for name in normalize_names(link_names)]
     return run_write_steps(steps, context="select_links")
 
 
 def deselect_links(model, link_names: List[str]) -> int:
     """Deselect multiple link objects."""
     from PySap2000.com_helper import run_write_steps
-    steps = [(name, lambda n=name: set_link_selected(model, n, False)) for name in link_names]
+    steps = [(name, lambda n=name: set_link_selected(model, n, False)) for name in normalize_names(link_names)]
     return run_write_steps(steps, context="deselect_links")
 
 

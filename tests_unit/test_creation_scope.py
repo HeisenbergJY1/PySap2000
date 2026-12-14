@@ -223,3 +223,31 @@ def test_copied_context_does_not_retain_completed_creation_model():
     gc.collect()
     assert reference() is None
     assert copied is not None
+
+
+@pytest.mark.parametrize('raw', [('', -1), (), None, ('F', False)])
+def test_native_failure_is_not_a_duplicate_and_forces_a_fresh_name_check(raw, monkeypatch):
+    from PySap2000 import config
+    monkeypatch.setattr(config, 'strict_mode', False)
+    model = Model()
+    def partial(*args):
+        model.names['FrameObj'].add('F')
+        return raw
+    model.FrameObj.AddByPoint = partial
+    result = app_for(model).create_objects([frame('F'), frame('F')], stop_on_error=False)
+    assert [item.status for item in result.items] == ['failed', 'skipped']
+    assert result.success is False and result.return_code != 0
+    assert model.calls['FrameObj'] == 2
+
+
+@pytest.mark.parametrize('raw', [('', 0), (None, 0), (0,), (42, 0)])
+def test_success_without_actual_name_is_not_confirmed(raw):
+    from PySap2000 import COMError
+    model = Model()
+    model.FrameObj.AddByPoint = lambda *args: raw
+    with pytest.raises(COMError) as error:
+        app_for(model).create_objects([frame('F')])
+    assert error.value.details['write_completed'] is True
+    assert error.value.details['operation'] == 'FrameObj.AddByPoint'
+    assert not error.value.batch_result.success
+    assert error.value.batch_result.return_code != 0

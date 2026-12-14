@@ -9,10 +9,10 @@ SAP2000 API:
 
 from PySap2000._mutation import invalidate_table_metadata
 
-from PySap2000.com_helper import com_data, com_ret, propagate_com_error
+from PySap2000.com_helper import boolean, com_ret, required_values
 
 
-from typing import Optional, List
+from typing import List
 from .modifier import CableItemType
 
 
@@ -45,7 +45,7 @@ def set_cable_selected(
     return com_ret(model.CableObj.SetSelected(str(cable_name), selected, int(item_type)), context="CableObj.SetSelected")
 
 
-def get_cable_selected(model, cable_name: str) -> Optional[bool]:
+def get_cable_selected(model, cable_name: str) -> bool:
     """
     Get the selection state of a cable object.
     
@@ -54,19 +54,14 @@ def get_cable_selected(model, cable_name: str) -> Optional[bool]:
         cable_name: Cable object name
     
     Returns:
-        `True` if selected, `False` if not selected, or `None` if the query fails.
+        `True` if selected, `False` if not selected.
     
     Example:
         if get_cable_selected(model, "1"):
             print("Cable 1 is selected")
     """
-    try:
-        result = model.CableObj.GetSelected(str(cable_name), False)
-        return com_data(result, 0)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="cable/selection.py")
-        pass
-    return None
+    name = str(cable_name)
+    return required_values("CableObj.GetSelected", name, lambda: model.CableObj.GetSelected(name, False), boolean)[0]
 
 
 def get_selected_cables(model) -> List[str]:
@@ -83,16 +78,5 @@ def get_selected_cables(model) -> List[str]:
         selected = get_selected_cables(model)
         print(f"Selected {len(selected)} cable objects")
     """
-    selected = []
-    try:
-        # Get all cable object names first, then filter by selection state.
-        result = model.CableObj.GetNameList(0, [])
-        names = com_data(result, 1)
-        if names:
-                for name in names:
-                    if get_cable_selected(model, name):
-                        selected.append(name)
-    except Exception as _com_exc:
-        propagate_com_error(_com_exc, context="cable/selection.py")
-        pass
-    return selected
+    from PySap2000.com_helper import read_name_list
+    return [name for name in read_name_list(model, "CableObj") if get_cable_selected(model, name)]
