@@ -58,7 +58,7 @@ uv run python -c "import PySap2000"
 uv run pytest
 
 # Check the reviewed read inventory on Python 3.9
-uv run python scripts/audit_reads.py --check
+uv run python tools/audit_reads.py --check
 
 # Fast import, native signature and result-layout smoke tests (no SAP2000)
 uv run pytest -m smoke
@@ -114,7 +114,7 @@ src/PySap2000/     Library modules and bundled visualization assets
 tests_pure/       Offline tests, including optional workstation examples
 tests_unit/       Offline contracts and regression tests
 tests_live/       Explicitly enabled, isolated SAP2000 tests
-scripts/          Release tools
+tools/            Development and maintenance tools
 docs/             Documentation and local API reference material
 ```
 

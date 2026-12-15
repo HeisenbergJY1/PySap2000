@@ -159,7 +159,7 @@ def test_zero_mass_is_not_an_error(kind):
 
 
 def test_audit_guards_migrated_readers():
-    audit = runpy.run_path(str(ROOT / "scripts/audit_reads.py"))["audit"]
+    audit = runpy.run_path(str(ROOT / "tools/audit_reads.py"))["audit"]
     report = audit()
     assert report["files"] > 200
     assert not [

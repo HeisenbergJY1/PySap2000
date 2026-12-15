@@ -4,7 +4,7 @@ from runpy import run_path
 
 
 def test_benchmark_counts_real_sdk_invocations_and_scales_by_workload():
-    path = Path(__file__).resolve().parents[1] / "scripts" / "benchmark_bulk.py"
+    path = Path(__file__).resolve().parents[1] / "tools" / "benchmark_bulk.py"
     assert path.is_file()
     benchmark = run_path(str(path))["benchmark"]
     for size in (2, 7):

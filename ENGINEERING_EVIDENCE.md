@@ -167,7 +167,7 @@ the runner lacks symlink-creation privileges.
 
 ### Stage 1. Review inventory and CI
 
-The [inventory](scripts/read_audit.csv) retains one row for each of the original
+The [inventory](tools/read_audit.csv) retains one row for each of the original
 274 functions and two additional candidates found by checking direct indexing
 of getter replies. The additional functions were `Application.get_user_comment`
 and `FrameHinge.get_from_frame`. The 276 records describe decisions about code
@@ -189,7 +189,7 @@ match a warning and 54 still match. The remaining matches comprise 43
 `legacy_unpack`, 8 `catch_without_raise`, 1 `check_parallel_arrays` and 2
 `implicit_run`. No direct `unchecked_index` or `unit_change` match remains.
 
-Run `python scripts/audit_reads.py --check` with Python 3.9, or use `--json`
+Run `python tools/audit_reads.py --check` with Python 3.9, or use `--json`
 to inspect locations, matched rules and function digests. The offline CI job
 checks the original inventory, unique review records and exact remaining
 matches. New matches, changed syntax trees in retained functions, missing
@@ -316,7 +316,7 @@ out other edits, replacement at the same path, or use of existing solver results
 
 ## Bulk benchmark
 
-Run `python scripts/benchmark_bulk.py` with the installed SDK. Each cell is
+Run `python tools/benchmark_bulk.py` with the installed SDK. Each cell is
 **simulated API calls / elapsed seconds / peak MiB** in one Python 3.9.25 run,
 with `tracemalloc` active and fixture construction excluded. The fixture has
 dense assignments and one output case. These are Python workload measurements,

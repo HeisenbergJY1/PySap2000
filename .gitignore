@@ -69,12 +69,13 @@ examples/*
 report_gui/
 
 
-# Keep local scripts private except the offline CI checks and review inventory.
+# Keep local scripts and tools private except the offline CI checks and review inventory.
 **/scripts/*
 !/.github/scripts/check_installed_wheel.py
-!/scripts/audit_reads.py
-!/scripts/benchmark_bulk.py
-!/scripts/read_audit.csv
+/tools/*
+!/tools/audit_reads.py
+!/tools/benchmark_bulk.py
+!/tools/read_audit.csv
 
 # License (entire module, not for release)
 license/

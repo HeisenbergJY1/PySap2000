@@ -7,7 +7,7 @@ from runpy import run_path
 import pytest
 
 
-SCRIPT = run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "audit_reads.py"))
+SCRIPT = run_path(str(Path(__file__).resolve().parents[1] / "tools" / "audit_reads.py"))
 
 
 @pytest.fixture(scope="module")

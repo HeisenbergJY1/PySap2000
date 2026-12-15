@@ -12,7 +12,7 @@ prune docs
 prune export_docs
 prune examples
 prune langchain_agent
-prune scripts
+prune tools
 prune steel_design
 prune tests
 prune tests_pure

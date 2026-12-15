@@ -2,8 +2,8 @@
 
 Run from an editable installation with Python 3.9:
 
-    python scripts/benchmark_bulk.py
-    python scripts/benchmark_bulk.py --sizes 1000 10000
+    python tools/benchmark_bulk.py
+    python tools/benchmark_bulk.py --sizes 1000 10000
 
 Outputs one JSON record per workload and size. Sizes are the number of objects
 per category. Each group has one load and one result row per object per query.

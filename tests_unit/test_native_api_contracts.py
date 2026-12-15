@@ -25,7 +25,7 @@ EXCLUDED = {
     "tests_live",
     "docs",
     "examples",
-    "scripts",
+    "tools",
     "build",
     ".venv",
     ".git",

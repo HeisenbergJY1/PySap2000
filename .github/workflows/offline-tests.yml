@@ -23,7 +23,7 @@ jobs:
       - name: Install library and test dependencies
         run: python -m pip install -e . pytest pytest-ordering hypothesis openpyxl build twine tomli
       - name: Reject unreviewed SDK read patterns
-        run: python scripts/audit_reads.py --check
+        run: python tools/audit_reads.py --check
       - name: Run offline tests without SAP2000
         run: python -m pytest -q
       - name: Build source and wheel distributions

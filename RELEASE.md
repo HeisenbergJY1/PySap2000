@@ -18,7 +18,7 @@ outside this release. `CHANGELOG.md` supplies the public release notes.
 
 ## Required local checks
 
-1. Run `python scripts/audit_reads.py --check`, the default offline pytest suite
+1. Run `python tools/audit_reads.py --check`, the default offline pytest suite
    and `git diff --check` on the frozen source.
 2. Build with `python -m build --outdir <artifact-directory>` and run
    `python -m twine check --strict <artifact-directory>/*`.
