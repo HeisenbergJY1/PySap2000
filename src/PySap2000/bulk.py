@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Iterable, Literal, Optional, Union
+from typing import Callable, Iterable, Literal, Optional, Union
 
 from . import loads
 from ._mutation import invalidate_table_metadata
@@ -31,17 +31,23 @@ from .frame import (
 from .frame.property import get_frame_assignment_name
 from .point import get_point_restraint
 from .results import (
-    FrameForceResult, ItemTypeElm, JointDisplResult, get_frame_force, get_joint_displ,
+    FrameForceResult, ItemTypeElm, JointDisplResult, JointReactResult, get_frame_force, get_joint_displ, get_joint_react,
     result_read_scope,
 )
-from .structure_core import Frame, Point
-from .utils.validation import validate_count, validate_object_name, validate_vector
+from .loading.load_pattern import LoadPattern
+from .loads import validate_frame_load, validate_load_direction, validate_surface_pressure
+from .loads._verification import check_distribution
+from .structure_core import Area, Frame, Point
+from .utils.validation import validate_coordinate, validate_count, validate_object_name, validate_vector
 
 __all__ = [
     "AssignmentBatch", "BulkResults", "read_frame_releases", "read_frame_modifiers",
     "read_point_restraints", "read_point_loads", "read_frame_loads", "read_area_loads",
-    "read_results", "read_point_displacements", "read_frame_forces",
+    "read_results", "read_point_displacements", "read_frame_forces", "read_joint_reactions",
     "set_frame_sections", "set_point_restraints",
+    "set_point_load_forces", "set_point_load_displacements",
+    "set_frame_load_points", "set_frame_load_distributed",
+    "set_area_load_uniform", "set_area_load_surface_pressure", "set_area_load_uniform_to_frame",
 ]
 
 _Name = Union[str, int]
@@ -62,13 +68,23 @@ def _targets(model, names, get_names, max_objects):
 @model_operation(read_only=True)
 def read_frame_releases(
     model, names: _Names = None, *, max_objects: Optional[int] = None,
+    on_error: Optional[Callable[[str, COMError], None]] = None,
 ) -> dict[str, FrameReleaseData]:
     """Read both ends, including partial fixity omitted by the general release table.
 
     Uses one validated GetReleases per distinct frame plus a name query for None.
+    ``on_error`` reports a COM read failure for that frame and continues.
     """
     targets = _targets(model, names, Frame.get_name_list, max_objects)
-    return {name: get_frame_release(model, name) for name in targets}
+    rows = {}
+    for name in targets:
+        try:
+            rows[name] = get_frame_release(model, name)
+        except COMError as exc:
+            if on_error is None:
+                raise
+            on_error(name, exc)
+    return rows
 
 
 @model_operation(read_only=True)
@@ -265,6 +281,22 @@ def read_point_displacements(
 
 
 @model_operation(read_only=True)
+def read_joint_reactions(
+    model, names: _Names = None, *, group: str = "ALL", load_cases: _Names = None,
+    load_combos: _Names = None, max_rows: Optional[int] = None,
+) -> list[JointReactResult]:
+    """Read reactions on local point axes in one native group call, retaining step metadata."""
+    query = _GroupRead(model, group, max_rows)
+    wanted = _filter(names)
+    cases = None if load_cases is None else normalize_names(load_cases)
+    combos = None if load_combos is None else normalize_names(load_combos)
+    if wanted == set() or ((cases is not None or combos is not None) and not cases and not combos):
+        return []
+    with result_read_scope(model, load_cases=cases, load_combos=combos):
+        return query.rows(get_joint_react, ItemTypeElm.GROUP_ELM, "obj", wanted)
+
+
+@model_operation(read_only=True)
 def read_frame_forces(
     model, names: _Names = None, *, group: str = "ALL", load_cases: _Names = None,
     load_combos: _Names = None, max_rows: Optional[int] = None,
@@ -336,17 +368,18 @@ def _require_names(kind, requested, existing):
         raise ValueError(f"Unknown {kind} names: {sorted(missing)}")
 
 
-def _assign(model, jobs, *, kind, operation, verification, write, readback):
+def _run_assignments(model, jobs, kind, operation, apply, *, pattern=None):
     if not jobs:
         return AssignmentBatch(operation)
     try:
         if required_scalar("GetModelIsLocked", "model", lambda: model.GetModelIsLocked(), boolean):
             raise COMError("Cannot edit a locked model", details={"operation": "GetModelIsLocked"})
-        if kind == "frame":
-            _require_names(kind, jobs, Frame.get_name_list(model))
+        objects = {"frame": Frame, "point": Point, "area": Area}[kind]
+        _require_names(kind, jobs, objects.get_name_list(model))
+        if pattern is not None:
+            _require_names("load pattern", [pattern], LoadPattern.get_name_list(model))
+        elif kind == "frame":
             _require_names("section", jobs.values(), Frame.get_section_name_list(model))
-        else:
-            _require_names(kind, jobs, Point.get_name_list(model))
     except COMError as exc:
         exc.batch_result = AssignmentBatch(operation, remaining_objects=tuple(jobs),
                                             verification_status="preflight_failed")
@@ -354,33 +387,43 @@ def _assign(model, jobs, *, kind, operation, verification, write, readback):
         raise
 
     for index, (name, value) in enumerate(jobs.items()):
-        invalidate_table_metadata(model)
         try:
-            # Keep the raw return code so missing status and native -1 remain
-            # distinct in both strict modes. Copy the prefix only on failure.
-            raw = execute_verified_write(
-                lambda: write(model, name, value), lambda: readback(model, name),
-                operation=operation, verification_operation=verification,
-                object_type=kind, object_name=name, expected=value,
-            )
-            code = native_return_code(raw)
-            if code != 0:
-                raise COMError("Assignment failed. Check model state before retrying", details={
-                    "operation": operation, "context": operation, "object_type": kind,
-                    "object": name, "native_return_code": code, "malformed": code is None,
-                    "return_code": -1 if code is None else code, "write_completed": "unknown",
-                    "verification_status": "not_verified",
-                })
+            apply(name, value)
         except COMError as exc:
             names = tuple(jobs)
-            report = AssignmentBatch(operation, names[:index], name, names[index + 1:],
-                                     exc.details.get("verification_status", "not_verified"))
+            status = exc.details.get("verification_status", "not_verified")
+            attempted = status != "before_read_failed"
+            report = AssignmentBatch(operation, names[:index], name if attempted else None,
+                                     names[index + int(attempted):], status)
             exc.batch_result = report
-            exc.details.update(expected=value, completed_objects=list(report.completed_objects),
+            exc.details.setdefault("expected", value)
+            exc.details.update(completed_objects=list(report.completed_objects),
                                failed_index=index, partial_success=report.partial_success,
-                               retryable=False, side_effects_possible=True)
+                               retryable=False, side_effects_possible=attempted or index > 0)
             raise
     return AssignmentBatch(operation, completed_objects=tuple(jobs))
+
+
+def _assign(model, jobs, *, kind, operation, verification, write, readback):
+    def apply(name, value):
+        invalidate_table_metadata(model)
+        # Keep the raw return code so missing status and native -1 remain
+        # distinct in both strict modes. Copy the prefix only on failure.
+        raw = execute_verified_write(
+            lambda: write(model, name, value), lambda: readback(model, name),
+            operation=operation, verification_operation=verification,
+            object_type=kind, object_name=name, expected=value,
+        )
+        code = native_return_code(raw)
+        if code != 0:
+            raise COMError("Assignment failed. Check model state before retrying", details={
+                "operation": operation, "context": operation, "object_type": kind,
+                "object": name, "native_return_code": code, "malformed": code is None,
+                "return_code": -1 if code is None else code, "write_completed": "unknown",
+                "verification_status": "not_verified",
+            })
+
+    return _run_assignments(model, jobs, kind, operation, apply)
 
 
 @model_operation(read_only=False)
@@ -419,3 +462,128 @@ def set_point_restraints(
         write=lambda m, name, flags: m.PointObj.SetRestraint(name, list(flags), 0),
         readback=get_point_restraint,
     )
+
+
+def _assign_loads(model, assignments, pattern, kind, operation, setter, *, max_objects, replace,
+                  validate=validate_coordinate, **options):
+    if not isinstance(pattern, str):
+        raise TypeError("Expected a load pattern name")
+    validate_object_name(pattern)
+    if not isinstance(replace, bool):
+        raise TypeError("replace must be boolean")
+    if "csys" in options:
+        if not isinstance(options["csys"], str):
+            raise TypeError("Expected a coordinate system name")
+        validate_object_name(options["csys"])
+    jobs = _prepare(assignments, validate, max_objects)
+
+    def apply(name, value):
+        setter(model, name, pattern, value, replace=replace, verify=True, **options)
+
+    return _run_assignments(model, jobs, kind, operation, apply, pattern=pattern)
+
+
+@model_operation(read_only=False)
+def set_point_load_forces(
+    model, assignments: Mapping[_Name, Iterable[float]], load_pattern: str, *,
+    csys: str = "Global", replace: bool = False, max_objects: Optional[int] = None,
+) -> AssignmentBatch:
+    """Assign and verify one (F1, F2, F3, M1, M2, M3) per point, appending by default."""
+    return _assign_loads(model, assignments, load_pattern, "point", "PointObj.SetLoadForce",
+                         loads.set_point_load_force, max_objects=max_objects, replace=replace, csys=csys,
+                         validate=lambda v: validate_vector(v, 6, "forces"))
+
+
+@model_operation(read_only=False)
+def set_point_load_displacements(
+    model, assignments: Mapping[_Name, Iterable[float]], load_pattern: str, *,
+    csys: str = "Global", replace: bool = False, max_objects: Optional[int] = None,
+) -> AssignmentBatch:
+    """Assign and verify one (U1, U2, U3, R1, R2, R3) per point."""
+    return _assign_loads(model, assignments, load_pattern, "point", "PointObj.SetLoadDispl",
+                         loads.set_point_load_displ, max_objects=max_objects, replace=replace, csys=csys,
+                         validate=lambda v: validate_vector(v, 6, "displacements"))
+
+
+@model_operation(read_only=False)
+def set_frame_load_points(
+    model, assignments: Mapping[_Name, float], load_pattern: str, *,
+    load_type: loads.FrameLoadType = loads.FrameLoadType.FORCE,
+    direction: loads.FrameLoadDirection = loads.FrameLoadDirection.GRAVITY,
+    dist: float = .5, csys: str = "Global", rel_dist: bool = True,
+    replace: bool = False, max_objects: Optional[int] = None,
+) -> AssignmentBatch:
+    """Assign concentrated loads and verify positions in the requested distance mode."""
+    validate_frame_load(load_type, direction, csys, rel_dist, dist)
+    return _assign_loads(model, assignments, load_pattern, "frame", "FrameObj.SetLoadPoint",
+                         loads.set_frame_load_point, max_objects=max_objects, replace=replace, csys=csys,
+                         load_type=load_type, direction=direction, dist=dist, rel_dist=rel_dist)
+
+
+def _load_pair(value):
+    if isinstance(value, (list, tuple)):
+        return tuple(validate_vector(value, 2, "distributed load"))
+    uniform = validate_coordinate(value, "distributed load")
+    return uniform, uniform
+
+
+@model_operation(read_only=False)
+def set_frame_load_distributed(
+    model, assignments: Mapping[_Name, Union[float, tuple[float, float]]], load_pattern: str, *,
+    load_type: loads.FrameLoadType = loads.FrameLoadType.FORCE,
+    direction: loads.FrameLoadDirection = loads.FrameLoadDirection.GRAVITY,
+    dist1: float = 0., dist2: float = 1., csys: str = "Global", rel_dist: bool = True,
+    replace: bool = False, max_objects: Optional[int] = None,
+) -> AssignmentBatch:
+    """Verify uniform values or (start, end) pairs, including zero end values."""
+    validate_frame_load(load_type, direction, csys, rel_dist, dist1, dist2)
+
+    def assign(m, name, pattern, pair, **kwargs):
+        loads.set_frame_load_distributed(m, name, pattern, *pair, **kwargs)
+
+    return _assign_loads(model, assignments, load_pattern, "frame", "FrameObj.SetLoadDistributed",
+                         assign, max_objects=max_objects, replace=replace, csys=csys, validate=_load_pair,
+                         load_type=load_type, direction=direction, dist1=dist1, dist2=dist2, rel_dist=rel_dist)
+
+
+@model_operation(read_only=False)
+def set_area_load_uniform(
+    model, assignments: Mapping[_Name, float], load_pattern: str, *,
+    direction: loads.AreaLoadDir = loads.AreaLoadDir.GRAVITY, csys: str = "Global",
+    replace: bool = False, max_objects: Optional[int] = None,
+) -> AssignmentBatch:
+    """Assign and verify one uniform load per area."""
+    validate_load_direction(direction, csys)
+    return _assign_loads(model, assignments, load_pattern, "area", "AreaObj.SetLoadUniform",
+                         loads.set_area_load_uniform, max_objects=max_objects, replace=replace,
+                         direction=direction, csys=csys)
+
+
+@model_operation(read_only=False)
+def set_area_load_surface_pressure(
+    model, assignments: Mapping[_Name, float], load_pattern: str, *, face: int = -1,
+    pattern_name: str = "", replace: bool = False, max_objects: Optional[int] = None,
+) -> AssignmentBatch:
+    """Verify face, value and optional joint pattern for each area."""
+    validate_surface_pressure(face, pattern_name)
+
+    def assign(m, name, pattern, value, **kwargs):
+        loads.set_area_load_surface_pressure(m, name, pattern, face, value, pattern_name, **kwargs)
+
+    return _assign_loads(model, assignments, load_pattern, "area", "AreaObj.SetLoadSurfacePressure",
+                         assign, max_objects=max_objects, replace=replace)
+
+
+@model_operation(read_only=False)
+def set_area_load_uniform_to_frame(
+    model, assignments: Mapping[_Name, float], load_pattern: str, *,
+    direction: loads.AreaLoadDir = loads.AreaLoadDir.GRAVITY,
+    dist_type: loads.AreaDistType = loads.AreaDistType.TWO_WAY, csys: str = "Global",
+    replace: bool = False, max_objects: Optional[int] = None,
+) -> AssignmentBatch:
+    """Verify area-to-frame loads including the distribution type."""
+    validate_load_direction(direction, csys)
+    check_distribution(dist_type)
+    return _assign_loads(model, assignments, load_pattern, "area", "AreaObj.SetLoadUniformToFrame",
+                         loads.set_area_load_uniform_to_frame, max_objects=max_objects, replace=replace,
+                         direction=direction, dist_type=dist_type, csys=csys)

@@ -12,6 +12,8 @@ SAP2000 API:
 """
 
 from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.utils.validation import validate_vector, validate_object_name
+from ._verification import verified_load
 
 from PySap2000.com_helper import com_ret, required_rows, valid_name, valid_numbers
 from ._validation import integer
@@ -73,7 +75,8 @@ def set_point_load_force(
     forces: Tuple[float, float, float, float, float, float],
     replace: bool = False,
     csys: str = "Global",
-    item_type: PointLoadItemType = PointLoadItemType.OBJECT
+    item_type: PointLoadItemType = PointLoadItemType.OBJECT,
+    *, verify: bool = False,
 ) -> int:
     """
     Set point force load.
@@ -88,6 +91,7 @@ def set_point_load_force(
         replace: `True` replaces existing loads, `False` adds to existing loads
         csys: Coordinate system name
         item_type: Operation scope
+        verify: Read back the complete load family for one object.
     
     Returns:
         `0` on success
@@ -95,15 +99,21 @@ def set_point_load_force(
     Example:
         set_point_load_force(model, "1", "Dead", (0, 0, -100, 0, 0, 0))
     """
-    from PySap2000.utils.validation import validate_vector
     f_list = validate_vector(forces, 6, "forces")
-    
+
+    def write():
+        return model.PointObj.SetLoadForce(
+            str(point_name), load_pattern, f_list[:6], replace, csys, int(item_type)
+        )
+
+    if verify:
+        expected = PointLoadForceData(validate_object_name(point_name), load_pattern, *f_list, csys=csys)
+        return verified_load(
+            model, item_type, replace, "PointObj.SetLoadForce", expected,
+            get_point_load_force, write,
+        )
     invalidate_table_metadata(model)
-    result = model.PointObj.SetLoadForce(
-        str(point_name), load_pattern, f_list[:6], replace, csys, int(item_type)
-    )
-    # Parse return value
-    return com_ret(result)
+    return com_ret(write(), context="PointObj.SetLoadForce")
 
 
 def get_point_load_force(
@@ -189,7 +199,8 @@ def set_point_load_displ(
     displacements: Tuple[float, float, float, float, float, float],
     replace: bool = False,
     csys: str = "Global",
-    item_type: PointLoadItemType = PointLoadItemType.OBJECT
+    item_type: PointLoadItemType = PointLoadItemType.OBJECT,
+    *, verify: bool = False,
 ) -> int:
     """
     Set point displacement load (ground displacement / support settlement).
@@ -204,6 +215,7 @@ def set_point_load_displ(
         replace: `True` replaces existing values, `False` accumulates
         csys: Coordinate system name
         item_type: Operation scope
+        verify: Read back the complete load family for one object.
     
     Returns:
         `0` on success
@@ -212,15 +224,23 @@ def set_point_load_displ(
         set_point_load_displ(model, "1", "Settlement", (0, 0, -0.01, 0, 0, 0))
     """
     d_list = list(displacements)
-    while len(d_list) < 6:
+    while not verify and len(d_list) < 6:
         d_list.append(0.0)
-    
+
+    def write():
+        return model.PointObj.SetLoadDispl(
+            str(point_name), load_pattern, d_list[:6], replace, csys, int(item_type)
+        )
+
+    if verify:
+        validate_vector(d_list, 6, "displacements")
+        expected = PointLoadDisplData(validate_object_name(point_name), load_pattern, *d_list, csys=csys)
+        return verified_load(
+            model, item_type, replace, "PointObj.SetLoadDispl", expected,
+            get_point_load_displ, write,
+        )
     invalidate_table_metadata(model)
-    result = model.PointObj.SetLoadDispl(
-        str(point_name), load_pattern, d_list[:6], replace, csys, int(item_type)
-    )
-    # Parse return value
-    return com_ret(result)
+    return com_ret(write(), context="PointObj.SetLoadDispl")
 
 
 def get_point_load_displ(

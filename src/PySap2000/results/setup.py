@@ -23,11 +23,12 @@ SAP2000 API:
 """
 
 from contextlib import contextmanager
+from copy import deepcopy
 from typing import Dict, Iterator, List, Optional, Tuple
 from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
 from PySap2000.com_helper import boolean, com_ret, integer, required_values, valid_numbers
-from PySap2000.exceptions import ResultError
+from PySap2000.exceptions import PySap2000Error, ResultError
 from PySap2000.logger import get_logger
 from ._read_context import _ReadContext, _UnitContext, _contexts, current_context, invalidate_selection
 
@@ -245,7 +246,8 @@ def _checked_selection(code, operation):
 
 
 @contextmanager
-def _selection_scope(model, load_cases, load_combos, option, *, cache_units=False):
+def _selection_scope(model, load_cases, load_combos, option, *, cache_units=False, restore_always=False,
+                     nl_static_option=None):
     parent = current_context(model)
     state = parent.selection if parent is not None else None
     if state is None:
@@ -253,6 +255,15 @@ def _selection_scope(model, load_cases, load_combos, option, *, cache_units=Fals
         if parent is not None:
             parent.selection = state
     target = _requested_selection(state, load_cases, load_combos, option)
+    # Capture both snapshots before changing either setting. Restore selection first.
+    with nonlinear_output_scope(model, nl_static_option, preserve=restore_always):
+        with _apply_selection(model, load_cases, load_combos, option, parent, state, target,
+                              cache_units, restore_always):
+            yield
+
+
+@contextmanager
+def _apply_selection(model, load_cases, load_combos, option, parent, state, target, cache_units, restore_always):
     requested = load_cases is not None or load_combos is not None or option is not None
     apply = requested and (parent is None or target != state)
     context = _ReadContext(model, target)
@@ -263,7 +274,7 @@ def _selection_scope(model, load_cases, load_combos, option, *, cache_units=Fals
     token = _contexts.set((*_contexts.get(), context))
 
     def restore():
-        if not apply and context.selection == state:
+        if not restore_always and not apply and context.selection == state:
             return
         context.managed_write = True
         try:
@@ -293,14 +304,19 @@ def _selection_scope(model, load_cases, load_combos, option, *, cache_units=Fals
                 finally:
                     context.managed_write = False
             yield
-        except BaseException:
+        except BaseException as original:
             try:
                 restore()
-            except Exception:
+            except Exception as failure:
+                _record_restore_failure(original, "result output selection", failure)
                 get_logger("results").error("Could not restore output selection", exc_info=True)
             raise
         else:
-            restore()
+            try:
+                restore()
+            except BaseException as failure:
+                _record_restore_failure(failure, "result output selection", failure)
+                raise
     finally:
         # copy_context() inherits this object. Expire it before resetting the
         # owner's binding so copied contexts cannot reuse a completed scope.
@@ -331,12 +347,61 @@ def result_output_selection(
         yield
 
 
+def _record_restore_failure(error, label, failure):
+    details = getattr(failure, "details", None) or {}
+    code = details.get("return_code")
+    if details.get("restore_failures"):
+        # A failing restore callback may itself have read and restored state.
+        nested = dict(step=label, error_type=type(failure).__name__, message=str(failure),
+                      details=deepcopy(details))
+        error.restore_errors = [*getattr(error, "restore_errors", ()), nested]
+    reason = f"return code {code}" if code is not None else f"{type(failure).__name__}: {failure}"
+    error.restore_failures = [*getattr(error, "restore_failures", ()), f"{label}: {reason}"]
+    if error is failure:
+        error.restore_only = True
+    if isinstance(error, PySap2000Error):
+        if getattr(error, "restore_errors", None):
+            error.details["restore_errors"] = error.restore_errors
+        error.details.update(state_restored=False, restore_failures=error.restore_failures,
+                             retryable=False, side_effects_possible=True)
+
+
+@contextmanager
+def nonlinear_output_scope(model, option: Optional[int] = None, *, preserve: bool = False):
+    """Restore the enclosing NL static option. A second error stays on the primary exception."""
+    if option is None and not preserve:
+        yield
+        return
+    if option is not None and (type(option) is not int or option not in (1, 2, 3)):
+        raise ValueError("Nonlinear static output option must be 1, 2 or 3")
+    initial = get_option_nl_static(model)
+    if initial not in (1, 2, 3):
+        raise ResultError("Invalid nonlinear static output option")
+    original = None
+    try:
+        if option is not None and option != initial:
+            _checked_selection(set_option_nl_static(model, option), "SetOptionNLStatic")
+        yield
+    except BaseException as exc:
+        original = exc
+        raise
+    finally:
+        try:
+            _checked_selection(set_option_nl_static(model, initial), "restore SetOptionNLStatic")
+        except Exception as failure:
+            _record_restore_failure(original if original is not None else failure,
+                                    "nonlinear static output option", failure)
+            if original is None:
+                raise
+
+
 @contextmanager
 def result_read_scope(
     model,
     load_cases: Optional[List[str]] = None,
     load_combos: Optional[List[str]] = None,
     multi_valued_combo_option: Optional[int] = None,
+    *, nl_static_option: Optional[int] = None, preserve_output: bool = False,
 ) -> Iterator[None]:
     """Read a batch with one output snapshot and one lazy display-unit read.
 
@@ -360,11 +425,14 @@ def result_read_scope(
             displacement = PointResults(model).get_displacement("1")
             forces = FrameResults(model).forces("BEAM")
 
-    A failed snapshot leaves output untouched. Apply and query failures attempt
-    restoration; a restoration failure raises unless an original exception is
-    already propagating, in which case it is logged and that exception is kept.
+    Set nl_static_option to 1, 2 or 3 for a temporary nonlinear static output
+    mode. preserve_output=True restores both selection and nonlinear output
+    even if the caller supplied no overrides. A failed snapshot leaves output
+    untouched. Restore failures are attached to the original exception as
+    restore_failures, or raised directly if the read succeeded.
     """
-    with _selection_scope(model, load_cases, load_combos, multi_valued_combo_option, cache_units=True):
+    with _selection_scope(model, load_cases, load_combos, multi_valued_combo_option,
+                          cache_units=True, restore_always=preserve_output, nl_static_option=nl_static_option):
         yield
 
 

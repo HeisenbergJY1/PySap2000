@@ -6,6 +6,21 @@ from dataclasses import asdict, dataclass
 from enum import IntEnum
 from typing import Literal, Optional
 
+from .contracts import model_operation
+
+
+@model_operation(read_only=True)
+def occupied_creation_names(model, kind: str) -> set[str]:
+    """Read the current creation namespace, including cables and tendons for frames."""
+    from ._creation import creation_names
+
+    interfaces = {"point": ("PointObj",), "area": ("AreaObj",),
+                  "frame": ("FrameObj", "CableObj", "TendonObj")}
+    if kind not in interfaces:
+        raise ValueError(f"Unsupported geometry kind: {kind}")
+    # A verified Add can reuse this fresh snapshot in its own duplicate check.
+    return {name for interface in interfaces[kind] for name in creation_names(model, interface, refresh=True)}
+
 
 class CreateSkip(IntEnum):
     """A verified business decision; a plain COM -1 is never this marker."""
@@ -28,6 +43,9 @@ class BatchItemResult:
     native_return_code: Optional[int] = None
     message: str = ""
     completed_steps: tuple[str, ...] = ()
+    verification_status: str = "not_requested"
+    actual_points: tuple[str, ...] = ()
+    connectivity_attempted: bool = False
 
     @property
     def success(self) -> bool:
@@ -44,6 +62,7 @@ class BatchItemResult:
             "success": self.success,
             "write_completed": self.write_completed,
             "completed_steps": list(self.completed_steps),
+            "actual_points": list(self.actual_points),
         }
 
 

@@ -286,10 +286,17 @@ frame or case lists are rejected. A scalar name is one identifier.
 | `sections` | Referenced and explicitly added frame section types, materials, available dimensions, section properties and available GUIDs |
 | `materials` | These frame materials and overrides: type, isotropic or uniaxial elastic properties, thermal coefficient, weight and mass densities |
 | `loads` | Global load patterns, types and self-weight factors; point force/moment and imposed displacement, frame distributed and point loads, uniform area loads |
-| `load_cases` | Selected cases (all if omitted): classification and direct load entries for linear/nonlinear static and buckling cases |
+| `load_cases` | Selected cases (all if omitted) include classification, direct linear/nonlinear static and buckling load entries, and Eigen/Ritz modal inputs described below |
 | `combinations` | Global combination types, direct members, modes and factors |
 | `mass` | Global source definitions and assigned point, frame and area masses |
 | `analysis` | Global active degrees of freedom and run flags |
+
+Both modal subtypes include the initial case, minimum and maximum mode counts,
+and ordered load or acceleration vectors with target participation. Eigen also
+includes static correction per vector, frequency shift, cutoff, tolerance and
+automatic shifting. Ritz includes the maximum cycle count per vector. A failed
+or malformed read stops capture. Referenced cases are sampled according to the
+selected scope, without recursively expanding their definitions.
 
 Only the first four domains are selected by default. No cable or link inputs,
 area section definitions, full advanced-axis vectors, Section Designer constituent
@@ -337,10 +344,9 @@ call and row counts, not machine-specific timing thresholds.
 
 ## Initial release candidate check — 2026-12-14
 
-The current working tree supports an RC/test release. This is not a stable
-release signoff or evidence that an upload occurred. The SDK version remains
-`3.0.0rc1`; the adjacent MCP server remains `0.2.0.dev0`. Neither working tree
-has been frozen into a release commit during this check.
+This historical check prepared release-candidate artifacts. It did not verify
+or publish the stable release. At that time the SDK version was `3.0.0rc1` and
+the adjacent MCP server was `0.2.0.dev0`.
 
 The latest test runs in this session completed with the following results:
 
@@ -379,15 +385,13 @@ release notes, and associate the final artifacts and hashes with that revision.
 Changing package inputs requires rebuilding and checking those final artifacts.
 The compatibility, skipped-test and scoped-evidence limits above still apply.
 
-## SDK release decision — 2026-12-14
+## Stable SDK release decision — 2026-12-15
 
-The selected release is **PySap2000 3.0.0rc1 only**, through a PyPI prerelease
-and a GitHub prerelease tagged `v3.0.0rc1`. The adjacent MCP server is outside
-this release. See `CHANGELOG.md` for migration notes and `RELEASE.md` for the
-artifact, verification and publication procedure.
+The selected release is **PySap2000 3.0.0**, as a stable PyPI release and
+GitHub release tagged `v3.0.0`. The adjacent MCP server is outside this release.
+See `CHANGELOG.md` for migration notes and `RELEASE.md` for the artifact,
+verification and publication procedure.
 
-The initial hashes above belong to the earlier readiness build. They must not
-be used for the final release: installation documentation and metadata have
-changed since that build. Final artifacts are built from the frozen Git commit;
-the accompanying release report records that commit, fresh verification results
-and SHA-256 hashes. Hosted CI and publication remain separate recorded steps.
+The release-candidate hashes above belong to an earlier build and must not be
+used for this release. Stable artifacts are built from the frozen Git commit.
+Record its verification results and artifact hashes in the release report.

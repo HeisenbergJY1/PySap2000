@@ -13,6 +13,8 @@ SAP2000 API:
 """
 
 from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.utils.validation import validate_coordinate, validate_object_name
+from ._verification import validate_frame_load, verified_load
 
 from PySap2000.com_helper import com_ret, required_rows, valid_name, valid_numbers
 from ._validation import integer
@@ -106,7 +108,8 @@ def set_frame_load_distributed(
     csys: str = "Global",
     rel_dist: bool = True,
     replace: bool = True,
-    item_type: FrameLoadItemType = FrameLoadItemType.OBJECT
+    item_type: FrameLoadItemType = FrameLoadItemType.OBJECT,
+    *, verify: bool = False,
 ) -> int:
     """
     Set frame distributed load.
@@ -125,6 +128,7 @@ def set_frame_load_distributed(
         rel_dist: `True` for relative distance, `False` for absolute distance
         replace: `True` replaces existing loads, `False` adds to existing loads
         item_type: Operation scope
+        verify: Read back the complete load family for one object.
 
     Returns:
         `0` on success
@@ -141,12 +145,25 @@ def set_frame_load_distributed(
     """
     if val2 is None:
         val2 = val1
-    
+
+    def write():
+        return model.FrameObj.SetLoadDistributed(
+            str(frame_name), load_pattern, int(load_type), int(direction),
+            dist1, dist2, val1, val2, csys, rel_dist, replace, int(item_type)
+        )
+
+    if verify:
+        validate_frame_load(load_type, direction, csys, rel_dist, dist1, dist2)
+        validate_coordinate(val1, "val1")
+        validate_coordinate(val2, "val2")
+        expected = FrameLoadDistributedData(validate_object_name(frame_name), load_pattern, load_type, direction,
+                                            dist1, dist2, val1, val2, csys, rel_dist)
+        return verified_load(
+            model, item_type, replace, "FrameObj.SetLoadDistributed", expected,
+            lambda m, name: _read_frame_load_distributed(m, name, FrameLoadItemType.OBJECT, rel_dist), write,
+        )
     invalidate_table_metadata(model)
-    return com_ret(model.FrameObj.SetLoadDistributed(
-        str(frame_name), load_pattern, int(load_type), int(direction),
-        dist1, dist2, val1, val2, csys, rel_dist, replace, int(item_type)
-    ), context="FrameObj.SetLoadDistributed")
+    return com_ret(write(), context="FrameObj.SetLoadDistributed")
 
 
 def get_frame_load_distributed(
@@ -170,6 +187,12 @@ def get_frame_load_distributed(
         for load in loads:
             print(f"{load.load_pattern}: {load.val1} - {load.val2}")
     """
+    return _read_frame_load_distributed(model, frame_name, item_type, False)
+
+
+def _read_frame_load_distributed(model, frame_name, item_type, relative):
+    # Verification compares the native RD columns for relative input.
+    # Public getters keep reporting absolute Dist columns.
     return required_rows(
         "FrameObj.GetLoadDistributed",
         str(frame_name),
@@ -186,11 +209,11 @@ def get_frame_load_distributed(
             load_type=kind,
             csys=csys,
             direction=direction,
-            dist1=dist1,
-            dist2=dist2,
+            dist1=rd1 if relative else dist1,
+            dist2=rd2 if relative else dist2,
             val1=v1,
             val2=v2,
-            rel_dist=False,
+            rel_dist=relative,
         ),
     )
 
@@ -230,7 +253,8 @@ def set_frame_load_point(
     csys: str = "Global",
     rel_dist: bool = True,
     replace: bool = True,
-    item_type: FrameLoadItemType = FrameLoadItemType.OBJECT
+    item_type: FrameLoadItemType = FrameLoadItemType.OBJECT,
+    *, verify: bool = False,
 ) -> int:
     """
     Set frame point load.
@@ -247,6 +271,7 @@ def set_frame_load_point(
         rel_dist: `True` for relative distance, `False` for absolute distance
         replace: `True` replaces existing loads, `False` adds to existing loads
         item_type: Operation scope
+        verify: Read back the complete load family for one object.
     
     Returns:
         `0` on success
@@ -258,11 +283,24 @@ def set_frame_load_point(
         # Point load at one-third span
         set_frame_load_point(model, "1", "LIVE", 50, dist=0.333)
     """
+
+    def write():
+        return model.FrameObj.SetLoadPoint(
+            str(frame_name), load_pattern, int(load_type), int(direction),
+            dist, value, csys, rel_dist, replace, int(item_type)
+        )
+
+    if verify:
+        validate_frame_load(load_type, direction, csys, rel_dist, dist)
+        validate_coordinate(value, "value")
+        expected = FrameLoadPointData(validate_object_name(frame_name), load_pattern, load_type, direction,
+                                      dist, value, csys, rel_dist)
+        return verified_load(
+            model, item_type, replace, "FrameObj.SetLoadPoint", expected,
+            lambda m, name: _read_frame_load_point(m, name, FrameLoadItemType.OBJECT, rel_dist), write,
+        )
     invalidate_table_metadata(model)
-    return com_ret(model.FrameObj.SetLoadPoint(
-        str(frame_name), load_pattern, int(load_type), int(direction),
-        dist, value, csys, rel_dist, replace, int(item_type)
-    ), context="FrameObj.SetLoadPoint")
+    return com_ret(write(), context="FrameObj.SetLoadPoint")
 
 
 def get_frame_load_point(
@@ -281,6 +319,12 @@ def get_frame_load_point(
     Returns:
         List of `FrameLoadPointData` objects
     """
+    return _read_frame_load_point(model, frame_name, item_type, False)
+
+
+def _read_frame_load_point(model, frame_name, item_type, relative):
+    # Verification compares the native RD columns for relative input.
+    # Public getters keep reporting absolute Dist columns.
     return required_rows(
         "FrameObj.GetLoadPoint",
         str(frame_name),
@@ -294,9 +338,9 @@ def get_frame_load_point(
             load_type=kind,
             csys=csys,
             direction=direction,
-            dist=dist,
+            dist=rd if relative else dist,
             value=value,
-            rel_dist=False,
+            rel_dist=relative,
         ),
     )
 

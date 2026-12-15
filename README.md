@@ -6,30 +6,30 @@ Python wrapper for SAP2000. It uses `comtypes` to call the COM API and exposes a
 
 - Windows (SAP2000 COM is Windows-only)
 - Python 3.9.x only (`>=3.9,<3.10`), matching the Rhino host runtime
-- SAP2000 v24 or later is the compatibility target. This candidate has been
+- SAP2000 v24 or later is the compatibility target. This release has been
   validated on SAP2000 26.3.0; other versions still require validation.
 
 ## Installation
 
-Install this release candidate explicitly with Python 3.9:
+Install this release with Python 3.9:
 
 ```bash
-py -3.9 -m pip install "pysap2000==3.0.0rc1"
+py -3.9 -m pip install "pysap2000==3.0.0"
 ```
 
 Optional visualization dependencies:
 
 ```bash
-py -3.9 -m pip install "pysap2000[vis]==3.0.0rc1"
+py -3.9 -m pip install "pysap2000[vis]==3.0.0"
 
 # Compatibility alias for all supported optional library dependencies
-py -3.9 -m pip install "pysap2000[all]==3.0.0rc1"
+py -3.9 -m pip install "pysap2000[all]==3.0.0"
 ```
 
 The former `agent` and `converters` extras are no longer provided. The base
 installation requires only `comtypes`; visualization dependencies remain optional.
-Review the [3.0 migration notes](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/CHANGELOG.md)
-before upgrading automation from 2.x. This candidate is intended for evaluation.
+Review the [3.0 migration notes](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0/CHANGELOG.md)
+before upgrading automation from 2.x.
 
 ## Development with uv
 
@@ -265,7 +265,7 @@ The statistics and snapshot functions below do not launch a solver or run design
 - `comparison.capture_snapshot` records points, frames and areas in memory.
   `comparison.build_snapshot` accepts additional normalized inventories and a
   record reader. `comparison.compare_snapshots` performs an offline comparison,
-  retaining ambiguity and coverage warnings. See [usage and limits](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/ENGINEERING_EVIDENCE.md).
+  retaining ambiguity and coverage warnings. See [usage and limits](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0/ENGINEERING_EVIDENCE.md).
 
 ## Operation contracts
 
@@ -352,6 +352,15 @@ returns an integer; its `-1` alone cannot distinguish a skip from a failure.
 Custom `_create` hooks must return `CreateSkip.ALREADY_EXISTS` for a verified
 skip. A plain `-1` is a failure.
 
+Use `verify=True` on `create_object_result` or `create_objects` for Cartesian
+points, frames and areas. The SDK checks the creation namespace and reads
+back the assigned name, coordinates or ordered connectivity, and any explicit
+section. Areas may start at a different vertex but must preserve winding.
+Inspect `verification_status`, `actual_points` and `connectivity_attempted`.
+When both endpoints are named, `bind_connectivity=True` permits one edit of
+a newly created frame if SAP2000 reused other joints. Verification and editing
+are opt-in. A mismatch can leave a new object in the model.
+
 Creation errors that propagate carry `exc.creation_result` for the attempted
 item and `exc.batch_result` for interrupted batches. Check `completed_steps`,
 `write_completed`, `failed_indices` (zero-based), `partial_success` and
@@ -419,11 +428,57 @@ query a native group (`ALL` by default). Names filter returned rows locally;
 `read_frame_releases` and `read_frame_modifiers` preserve per-frame detail rather
 than inferring defaults. Bound their fan-out with `max_objects`.
 
+`bulk.read_joint_reactions` uses one group query and returns point-element
+local components with case and step metadata. The raw group row limit applies
+before filtering by joint name. `bulk.read_frame_releases` takes an optional
+`on_error(name, error)` callback to report a failed frame read and continue.
+The default propagates the first error.
+
 `bulk.set_frame_sections(model, {"12": "S2"})` and
 `bulk.set_point_restraints(model, {"TIP": [True] * 6})` are **writes**. The
 mapping is validated first and each assignment checked before advancing.
 On `COMError`, inspect `exc.batch_result` for verified, failed and remaining
-objects. See [synthetic call counts and timings](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/ENGINEERING_EVIDENCE.md#bulk-benchmark).
+objects. See [synthetic call counts and timings](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0/ENGINEERING_EVIDENCE.md#bulk-benchmark).
+
+### Verified load assignments
+
+Use `PySap2000.bulk` to assign one load per named object in a single pattern.
+Values use the current SAP2000 display units. Keep them fixed throughout the batch.
+
+| Target | Bulk function | Value for each object |
+| --- | --- | --- |
+| Point | `set_point_load_forces` | Six force and moment components |
+| Point | `set_point_load_displacements` | Six displacement and rotation components |
+| Frame | `set_frame_load_points` | Magnitude at `dist` |
+| Frame | `set_frame_load_distributed` | Uniform magnitude or `(start, end)` pair |
+| Area | `set_area_load_uniform` | Magnitude along `direction` |
+| Area | `set_area_load_surface_pressure` | Pressure on `face` with optional joint `pattern_name` |
+| Area | `set_area_load_uniform_to_frame` | Magnitude with `dist_type` |
+
+With an unlocked model containing frames `12` and `13` and load pattern `DEAD`,
+the following example appends a triangular load and a uniform load.
+
+```python
+from PySap2000 import bulk
+
+report = bulk.set_frame_load_distributed(
+    model, {"12": (10.0, 0.0), "13": 5.0}, "DEAD",
+    dist1=0.25, dist2=0.75, rel_dist=True, max_objects=2,
+)
+print(report.completed_objects)
+```
+
+Each batch checks the requested objects and load pattern before writing.
+For each object the SDK reads that load family before and after the write,
+including repeated rows. By default it expects one more row. With
+`replace=True` it expects a single row for that pattern and preserves other
+patterns. Frame checks use relative or absolute stations as requested.
+
+The first native failure or readback mismatch stops the batch. Inspect
+`COMError.batch_result` before taking further action. A failed pre-read leaves
+that object in `remaining_objects`. A `failed_object` may already have changed.
+There is no rollback or automatic retry. Existing single-object setters in
+`PySap2000.loads` retain their defaults and accept `verify=True` for these checks.
 
 ### Scoped analysis evidence
 
@@ -442,8 +497,14 @@ report = check_result_evidence(app.model, receipt)
 print(report["status"], report["changed_domains"], report["unfinished"])
 ```
 
+The optional `load_cases` domain includes selected static and buckling load
+entries and Eigen/Ritz modal definitions. `loading.get_modal_definition`
+returns the mode limits, initial case, ordered vectors and subtype-specific
+settings. Unsupported case types raise `UnsupportedCaseDefinition` from
+`PySap2000.inspection.reads` when this domain is requested.
+
 `unchanged_in_scope` is **not** proof of global freshness or engineering acceptance.
-Read the needed results again. See [exact coverage and limits](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0rc1/ENGINEERING_EVIDENCE.md#scoped-input-evidence).
+Read the needed results again. See [exact coverage and limits](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0/ENGINEERING_EVIDENCE.md#scoped-input-evidence).
 
 ### Verification
 
@@ -523,6 +584,39 @@ Scene extraction accepts missing connectivity tables for geometry categories
 verified to contain no objects. Missing data for nonempty categories, or
 categories whose emptiness cannot be verified, remains a diagnostic issue
 in `scene.metadata.issues` and marks the scene incomplete.
+
+### Convert display values without changing the model
+
+`UnitConversion` accepts all 16 display systems. Use `from_units(app.get_units())`
+when reading a live model and keep the same display units throughout the read.
+The following example runs offline.
+
+```python
+from PySap2000.global_parameters import (
+    ENGINEERING_UNITS, SI_UNITS, Quantity, UnitConversion, UnitSystem,
+)
+
+units = UnitConversion.from_units(UnitSystem.KN_M_C)
+length_mm = units.convert(3.5, Quantity.LENGTH)                  # 3500 mm
+native_length = units.to_native(length_mm, Quantity.LENGTH)     # 3.5 m
+stress_mpa = units.convert(250000, Quantity.STRESS, "MPa")     # 250 MPa
+load = units.convert(5, Quantity.PRESSURE)                      # 5 kN/m^2
+force_n = units.convert(12, Quantity.FORCE, SI_UNITS[Quantity.FORCE])
+assert force_n == 12000
+assert ENGINEERING_UNITS[Quantity.MOMENT] == "kN*m"
+```
+
+Both directions default to `ENGINEERING_UNITS`. The read-only profiles map
+each quantity to a case-sensitive unit label. Pass an explicit label to choose
+a different unit for one value. Incompatible labels, booleans and nonfinite
+values raise `ValueError`. Existing readers and writers retain their unit
+conventions. Skip conversion for values already expressed in the desired unit,
+including the computed mass per length on a frame section.
+
+Use `TEMPERATURE_INCREMENT` for temperature loads. Only `TEMPERATURE`
+applies the Fahrenheit offset. `GEOMETRY_ANGLE` takes native degrees and
+`ROTATION` takes native radians. `MASS_DENSITY` and `WEIGHT_DENSITY` use
+separate dimensions and do not assume a gravitational acceleration.
 
 ### Efficient frame reads and weights
 
@@ -607,6 +701,12 @@ with result_output_selection(app.model, load_cases=["DEAD"]):
 `result_read_scope` selects output and restores the previous selection once for
 several queries. Equivalent nested selections reuse that setup. Result values
 are read afresh; methods keep their usual return types and row-count checks.
+Use `nl_static_option=1`, `2` or `3` for envelopes, step-by-step output
+or the last step. `preserve_output=True` restores both selection and the
+nonlinear static option even without explicit overrides. A failed snapshot
+leaves these settings untouched. If a read and restoration both fail, inspect
+`restore_failures` on the original exception.
+
 This example assumes point `1`, frame `BEAM`, and analyzed case `DEAD` exist.
 
 ```python
@@ -756,9 +856,9 @@ set PYSAP_LOG_LEVEL=DEBUG
 MIT License
 
 
-## Reliability upgrade candidate: 3.0.0rc1
+## Reliability upgrade in 3.0.0
 
-This release candidate contains intentional compatibility
+This release contains intentional compatibility
 changes; review these before upgrading existing automation:
 
 - Failed COM responses no longer expose stale payloads through `com_data`.

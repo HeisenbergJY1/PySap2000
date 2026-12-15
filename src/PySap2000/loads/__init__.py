@@ -12,6 +12,7 @@ Structure:
 - `link_load`: Link loads
 """
 
+from ._verification import validate_frame_load, validate_load_direction, validate_surface_pressure
 from .point_load import (
     # Enums
     PointLoadItemType,
@@ -140,6 +141,7 @@ from .link_load import (
 )
 
 __all__ = [
+    "validate_frame_load", "validate_load_direction", "validate_surface_pressure",
     # Point loads - Enums
     'PointLoadItemType',
     # Point loads - Dataclasses

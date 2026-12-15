@@ -1,13 +1,13 @@
-# PySap2000 3.0.0rc1 release procedure
+# PySap2000 3.0.0 release procedure
 
-The agreed scope is the SDK only: PyPI prerelease `pysap2000==3.0.0rc1` and
-GitHub prerelease `v3.0.0rc1` in `HeisenbergJY1/PySap2000`. The MCP server is
+The agreed scope is the SDK only: PyPI release `pysap2000==3.0.0` and
+GitHub release `v3.0.0` in `HeisenbergJY1/PySap2000`. The MCP server is
 outside this release. `CHANGELOG.md` supplies the public release notes.
 
 ## Release inputs
 
 - Freeze the reviewed source, tests, read-audit ledger and release documents
-  in a local release commit on `codex/release-3.0.0rc1`.
+  in a release commit on `main`.
 - Build from a clean checkout of that commit with Python 3.9. Build the source
   distribution first and the wheel from that source distribution.
 - Keep the exact artifacts, SHA-256 list and verification report together.
@@ -28,7 +28,7 @@ outside this release. `CHANGELOG.md` supplies the public release notes.
 4. Install the wheel into a fresh Python 3.9 environment; run `pip check` and
    `.github/scripts/check_installed_wheel.py --wheel <wheel-path>` from outside
    the source checkout. Run the offline suite against that installed wheel.
-5. Run `pytest tests_live --sap2000-live` with the installed wheel. These tests
+5. When SAP2000 is available, run `pytest tests_live --sap2000-live` with the installed wheel. These tests
    create and close their own SAP2000 instance and use temporary models.
    Never attach them to an existing user model. Record skips as skips.
 
@@ -42,12 +42,12 @@ Publish only the checked artifacts; do not rebuild during upload. Before making
 the release public, push the release source and run the Windows offline workflow
 on that exact commit. Local verification does not count as hosted CI.
 
-Tag that commit `v3.0.0rc1`, upload the wheel and source archive to PyPI, and
-create the GitHub release with its prerelease flag enabled. Attach both Python
-archives, the SHA-256 list and the verification report. Do not mark this candidate
-as the latest stable GitHub release. Credentials belong in the publishing tool's
+Tag that commit `v3.0.0`, upload the wheel and source archive to PyPI, and
+create the GitHub release with its prerelease flag disabled. Attach both Python
+archives, the SHA-256 list and the verification report. Mark it as the latest
+stable GitHub release. Credentials belong in the publishing tool's
 credential store or environment, not in the repository.
 
 After upload, verify the public artifact hashes, exact-version installation and
-GitHub prerelease flag. Record publication separately from local preparation.
+GitHub release flag. Record publication separately from local preparation.
 The tag, source commit and uploaded archives must refer to the same release.

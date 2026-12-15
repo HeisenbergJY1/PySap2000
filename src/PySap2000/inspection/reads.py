@@ -14,7 +14,7 @@ from ..frame.property import get_frame_section_info
 from ..frame.release import get_frame_release
 from ..group import Group
 from ..loading.load_case import (
-    LoadCaseLoad,
+    LoadCase, LoadCaseLoad, ModalDefinition, _modal_definition,
     LoadCaseType,
     get_buckling_loads,
     get_static_linear_loads,
@@ -28,6 +28,10 @@ from ..selection import get_selected
 
 class UnsupportedDefinition(ValueError):
     """A valid native definition outside the supported diagnostic subset."""
+
+
+class UnsupportedCaseDefinition(UnsupportedDefinition):
+    """A case whose native definition cannot be sampled by this SDK."""
 
 
 def _fields(model, operation, name, count, *args, validate=None):
@@ -203,12 +207,21 @@ _CASE_APIS = {
 
 
 @model_operation(read_only=True)
+def read_modal_definition(model, case: LoadCase) -> ModalDefinition:
+    """Read ordered modal inputs using a previously read case classification."""
+    subtype = case.get_modal_sub_type()
+    if subtype is None:
+        raise UnsupportedCaseDefinition(f"Unsupported modal subtype for {case.name}: {case.sub_type}")
+    return _modal_definition(model, case.name, subtype)
+
+
+@model_operation(read_only=True)
 def read_case_loads(model, name: str) -> tuple[LoadCaseLoad, ...]:
     kind, *_ = _fields(
         model, "LoadCases.GetTypeOAPI_2", name, 5, name, 0, 0, 0, 0, 0, validate=lambda k, *_: type(k) is int
     )
     if kind not in _CASE_APIS:
-        raise UnsupportedDefinition(f"Unsupported load case type: {kind}")
+        raise UnsupportedCaseDefinition(f"Unsupported load case type: {kind} ({name})")
 
     items, _ = _CASE_APIS[kind](model, name)
     return tuple(items)

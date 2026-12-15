@@ -21,6 +21,8 @@ SAP2000 API:
 """
 
 from PySap2000._mutation import invalidate_table_metadata
+from PySap2000.utils.validation import validate_coordinate, validate_object_name
+from ._verification import check_distribution, validate_load_direction, validate_surface_pressure, verified_load
 
 from PySap2000.com_helper import com_ret, required_rows, valid_name, valid_numbers
 from ._validation import integer, text_value
@@ -234,13 +236,26 @@ def set_area_load_uniform(
     direction: AreaLoadDir = AreaLoadDir.GRAVITY,
     replace: bool = True,
     csys: str = "Global",
-    item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
+    item_type: AreaLoadItemType = AreaLoadItemType.OBJECT,
+    *, verify: bool = False,
 ) -> int:
     """Set area object uniform load."""
+
+    def write():
+        return model.AreaObj.SetLoadUniform(
+            str(area_name), load_pattern, value, int(direction), replace, csys, int(item_type)
+        )
+
+    if verify:
+        validate_load_direction(direction, csys)
+        validate_coordinate(value, "value")
+        expected = AreaLoadUniform(validate_object_name(area_name), load_pattern, value, direction, csys)
+        return verified_load(
+            model, item_type, replace, "AreaObj.SetLoadUniform", expected,
+            get_area_load_uniform, write,
+        )
     invalidate_table_metadata(model)
-    return com_ret(model.AreaObj.SetLoadUniform(
-        str(area_name), load_pattern, value, int(direction), replace, csys, int(item_type)
-    ), context="AreaObj.SetLoadUniform")
+    return com_ret(write(), context="AreaObj.SetLoadUniform")
 
 
 def get_area_load_uniform(
@@ -281,13 +296,26 @@ def set_area_load_surface_pressure(
     value: float,
     pattern_name: str = "",
     replace: bool = True,
-    item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
+    item_type: AreaLoadItemType = AreaLoadItemType.OBJECT,
+    *, verify: bool = False,
 ) -> int:
     """Set area object surface-pressure load (face: -1=bottom face, -2=top face)."""
+
+    def write():
+        return model.AreaObj.SetLoadSurfacePressure(
+            str(area_name), load_pattern, face, value, pattern_name, replace, int(item_type)
+        )
+
+    if verify:
+        validate_surface_pressure(face, pattern_name)
+        validate_coordinate(value, "value")
+        expected = AreaLoadSurfacePressure(validate_object_name(area_name), load_pattern, face, value, pattern_name)
+        return verified_load(
+            model, item_type, replace, "AreaObj.SetLoadSurfacePressure", expected,
+            get_area_load_surface_pressure, write,
+        )
     invalidate_table_metadata(model)
-    return com_ret(model.AreaObj.SetLoadSurfacePressure(
-        str(area_name), load_pattern, face, value, pattern_name, replace, int(item_type)
-    ), context="AreaObj.SetLoadSurfacePressure")
+    return com_ret(write(), context="AreaObj.SetLoadSurfacePressure")
 
 
 def get_area_load_surface_pressure(
@@ -521,14 +549,28 @@ def set_area_load_uniform_to_frame(
     dist_type: AreaDistType = AreaDistType.TWO_WAY,
     replace: bool = True,
     csys: str = "Global",
-    item_type: AreaLoadItemType = AreaLoadItemType.OBJECT
+    item_type: AreaLoadItemType = AreaLoadItemType.OBJECT,
+    *, verify: bool = False,
 ) -> int:
     """Set area object uniform load transferred to frame."""
+
+    def write():
+        return model.AreaObj.SetLoadUniformToFrame(
+            str(area_name), load_pattern, value, int(direction), int(dist_type),
+            replace, csys, int(item_type)
+        )
+
+    if verify:
+        validate_load_direction(direction, csys)
+        check_distribution(dist_type)
+        validate_coordinate(value, "value")
+        expected = AreaLoadUniformToFrame(validate_object_name(area_name), load_pattern, value, direction, dist_type, csys)
+        return verified_load(
+            model, item_type, replace, "AreaObj.SetLoadUniformToFrame", expected,
+            get_area_load_uniform_to_frame, write,
+        )
     invalidate_table_metadata(model)
-    return com_ret(model.AreaObj.SetLoadUniformToFrame(
-        str(area_name), load_pattern, value, int(direction), int(dist_type),
-        replace, csys, int(item_type)
-    ), context="AreaObj.SetLoadUniformToFrame")
+    return com_ret(write(), context="AreaObj.SetLoadUniformToFrame")
 
 
 def get_area_load_uniform_to_frame(

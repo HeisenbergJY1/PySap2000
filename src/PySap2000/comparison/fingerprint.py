@@ -17,7 +17,7 @@ from ..frame.property import get_frame_material_overwrite
 from ..frame.release import get_frame_release
 from ..global_parameters import UnitConversion, Units
 from ..inspection import reads
-from ..loading.load_case import LoadCase
+from ..loading.load_case import LoadCase, LoadCaseType
 from ..loading.load_combination import get_combo_name_list, get_combo_type
 from ..loading.load_pattern import LoadPattern
 from ..loading.mass_source import MassSource
@@ -169,6 +169,8 @@ def _mass(model, points, frames, areas, scale):
 
 def _case(model, name, scale):
     case = LoadCase.get_by_name(model, name)
+    if case.case_type == LoadCaseType.MODAL:
+        return dict(case=asdict(case), modal=asdict(reads.read_modal_definition(model, case)))
     loads = []
     for row in reads.read_case_loads(model, name):
         factor = row.scale_factor

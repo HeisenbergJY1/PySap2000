@@ -10,7 +10,9 @@ from itertools import chain
 from time import perf_counter
 from typing import Callable, Iterable, List, Type, TypeVar, Union
 
-from ._creation import created, creation_scope, creation_trace, invalidate_creation_names
+from ._creation import (
+    created, creation_scope, creation_trace, geometry_preflight, invalidate_creation_names, verify_geometry,
+)
 from .batch import BatchItemResult, BatchResult, CreateSkip
 from .com_helper import com_ret
 from .contracts import model_operation
@@ -69,23 +71,43 @@ class ObjectOperations:
         return self.create_object_result(obj).return_code
 
     @model_operation(read_only=False)
-    def create_object_result(self, obj: Creatable) -> BatchItemResult:
+    def create_object_result(self, obj: Creatable, *, verify: bool = False,
+                             bind_connectivity: bool = False) -> BatchItemResult:
         """Run exactly one creation and return its outcome (index 0).
 
+        For Point, Frame and Area, verify=True checks the new name, geometry and
+        any explicitly assigned section. With explicit endpoint names, setting
+        bind_connectivity=True permits one connectivity edit on the new frame.
         Raised errors, including strict-mode failures, retain the original
         exception and expose the attempted write as ``exc.creation_result``.
         """
         self._ensure_connected()
-        return self._create_item(obj, 0)
+        if verify is True:
+            with creation_scope(self._model):
+                return self._create_item(obj, 0, verify=True, bind_connectivity=bind_connectivity)
+        return self._create_item(obj, 0, verify=verify, bind_connectivity=bind_connectivity)
 
-    def _create_item(self, obj: Creatable, index: int) -> BatchItemResult:
+    def _create_item(self, obj: Creatable, index: int, *, verify=False, bind_connectivity=False) -> BatchItemResult:
         from .database_tables import DatabaseTables
         requested = self._object_name(obj)
         object_type = type(obj).__name__
+        actual = None
+        verification = "not_requested"
         with creation_trace() as trace:
             try:
                 if not hasattr(obj, "_create"):
                     raise ObjectError(f"{object_type} does not support create")
+                if type(verify) is not bool or type(bind_connectivity) is not bool or (bind_connectivity and not verify):
+                    raise ValueError("Use boolean options and verify=True when binding connectivity")
+                if verify:
+                    verification = "preflight_failed"
+                    invalidate_creation_names(self._model)
+                    before = geometry_preflight(self._model, obj)
+                    if requested in before:
+                        return BatchItemResult(index, object_type, requested, "skipped", -1,
+                                               requested_name=requested, message="Already exists",
+                                               verification_status="occupied")
+                    verification = "not_verified"
                 DatabaseTables.clear_table_cache(self._model)
                 raw = obj._create(self._model)
                 if raw is CreateSkip.ALREADY_EXISTS:
@@ -93,18 +115,33 @@ class ObjectOperations:
                                            requested_name=requested, message="Already exists")
                 # Native hooks already checked their status. Validate third-party hooks too.
                 code = int(raw) if trace.operation else com_ret(raw, context=f"{object_type}._create")
+                actual = self._object_name(obj) if not code and trace.operation else None
+                if verify and not code:
+                    verification = "readback_failed"
+                    mismatch = verify_geometry(self._model, obj, before, trace, bind_connectivity)
+                    if mismatch:
+                        invalidate_creation_names(self._model)
+                        return BatchItemResult(
+                            index, object_type, actual or requested or "", "failed", -1,
+                            requested_name=requested, actual_name=actual, operation=trace.operation,
+                            native_return_code=trace.native_return_code, completed_steps=tuple(trace.completed_steps),
+                            message=mismatch, verification_status="mismatch", actual_points=trace.actual_points,
+                            connectivity_attempted=trace.connectivity_attempted,
+                        )
+                    verification = "verified"
                 if code:
                     invalidate_creation_names(self._model)
                     _logger.warning("Failed to create %s, ret=%s", self._obj_desc(obj), code)
                 else:
                     created(self._model, obj)
                     _logger.info("Created %s", self._obj_desc(obj))
-                actual = self._object_name(obj) if not code and trace.operation else None
                 return BatchItemResult(
                     index, object_type, actual or requested or "", "failed" if code else "created", code,
                     requested_name=requested, actual_name=actual, operation=trace.operation,
                     native_return_code=trace.native_return_code, completed_steps=tuple(trace.completed_steps),
                     message=f"{trace.operation or object_type} failed (status {code})" if code else "",
+                    verification_status=verification, actual_points=trace.actual_points,
+                    connectivity_attempted=trace.connectivity_attempted,
                 )
             except BaseException as exc:
                 invalidate_creation_names(self._model)
@@ -113,10 +150,14 @@ class ObjectOperations:
                 native = details.get("native_return_code", trace.native_return_code)
                 exc.creation_result = BatchItemResult(
                     index, object_type, requested or "", "failed", details.get("return_code") or -1,
-                    requested_name=requested, operation=operation, native_return_code=native,
+                    requested_name=requested, actual_name=actual, operation=operation, native_return_code=native,
+                    verification_status=verification, actual_points=trace.actual_points,
+                    connectivity_attempted=trace.connectivity_attempted,
                     message=str(exc), completed_steps=tuple(trace.completed_steps),
                 )
                 if hasattr(exc, "details"):
+                    if verify and trace.completed_steps:
+                        details.update(retryable=False, side_effects_possible=True, verification_status=verification)
                     details.setdefault("object", requested)
                     if operation:
                         details.setdefault("operation", operation)
@@ -127,13 +168,15 @@ class ObjectOperations:
     def create_objects(
         self, objs: Iterable[Creatable], *, stop_on_error: bool = True,
         on_progress: Union[Callable[[BatchItemResult], None], None] = None,
+        verify: bool = False, bind_connectivity: bool = False,
     ) -> BatchResult:
         """Create objects and return each outcome, consuming the iterable once.
 
         ``CreateSkip.ALREADY_EXISTS`` marks verified skips. All other nonzero codes are
         failures. Exceptions propagate after cleanup. Completed changes are
         retained; this operation does not provide rollback. ``stop_on_error``
-        controls whether to continue after a returned failure code.
+        controls whether to continue after a returned failure code. Verification
+        and connectivity binding follow the same rules as create_object_result.
         """
         self._ensure_connected()
         items = []
@@ -147,7 +190,7 @@ class ObjectOperations:
             with self.modification(), creation_scope(self._model):
                 for index, obj in enumerate(chain((first,), iterator)):
                     try:
-                        item = self._create_item(obj, index)
+                        item = self._create_item(obj, index, verify=verify, bind_connectivity=bind_connectivity)
                     except Exception as exc:
                         if hasattr(exc, "creation_result"):
                             items.append(exc.creation_result)

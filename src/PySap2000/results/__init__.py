@@ -110,6 +110,7 @@ from .setup import (
     restore_output_selection_state,
     result_output_selection,
     result_read_scope,
+    nonlinear_output_scope,
     # Base reaction location
     get_option_base_react_loc,
     set_option_base_react_loc,
@@ -306,6 +307,7 @@ __all__ = [
     "restore_output_selection_state",
     "result_output_selection",
     "result_read_scope",
+    "nonlinear_output_scope",
     "get_option_base_react_loc",
     "set_option_base_react_loc",
     "get_option_buckling_mode",

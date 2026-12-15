@@ -54,6 +54,7 @@ from PySap2000.com_helper import (
     integer,
     read_name_list,
     required_fields,
+    required_rows,
     required_values,
     text,
     valid_name,
@@ -421,6 +422,71 @@ def create_static_nonlinear_case(model, name: str) -> int:
 # =============================================================================
 # Modal case creation helpers
 # =============================================================================
+
+@dataclass(frozen=True)
+class ModalLoad:
+    load_type: str
+    load_name: str
+    target_participation: float
+    static_correction: Optional[bool] = None
+    max_cycles: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class ModalDefinition:
+    """Native modal settings, including ordered acceleration or load starting vectors."""
+    subtype: ModalSubType
+    initial_case: str
+    max_modes: int
+    min_modes: int
+    loads: Tuple[ModalLoad, ...]
+    shift_frequency: Optional[float] = None
+    cutoff_frequency: Optional[float] = None
+    tolerance: Optional[float] = None
+    auto_frequency_shift: Optional[int] = None
+
+
+@model_operation(read_only=True)
+def get_modal_definition(model, name: str) -> ModalDefinition:
+    """Read a complete Eigen or Ritz definition using its native subtype."""
+    case = LoadCase.get_by_name(model, name)
+    subtype = case.get_modal_sub_type()
+    if subtype is None:
+        raise ValueError(f"Expected an Eigen or Ritz modal case: {name!r}")
+    return _modal_definition(model, name, subtype)
+
+
+def _modal_definition(model, name, subtype):
+    eigen = subtype == ModalSubType.EIGEN
+    interface = "ModalEigen" if eigen else "ModalRitz"
+    prefix = f"LoadCases.{interface}."
+
+    def api():
+        return getattr(model.LoadCases, interface)
+
+    initial, = required_values(prefix + "GetInitialCase", name, lambda: api().GetInitialCase(name, ""), text)
+    maximum, minimum = required_fields(
+        prefix + "GetNumberModes", name, lambda: api().GetNumberModes(name, 0, 0), 2,
+        validate=lambda high, low: integer(high) and integer(low) and 0 <= low <= high and high > 0,
+    )
+    if eigen:
+        validators = (valid_name, valid_name, valid_numbers, boolean)
+        def make_row(kind, load, target, correction):
+            return ModalLoad(kind, load, target, static_correction=correction)
+    else:
+        validators = (valid_name, valid_name, integer, valid_numbers)
+        def make_row(kind, load, cycles, target):
+            return ModalLoad(kind, load, target, max_cycles=cycles)
+    rows = required_rows(prefix + "GetLoads", name, lambda: api().GetLoads(name, 0, [], [], [], []),
+                         validators, make_row)
+    parameters = ()
+    if eigen:
+        parameters = required_values(
+            prefix + "GetParameters", name, lambda: api().GetParameters(name, 0., 0., 0., 0),
+            valid_numbers, valid_numbers, valid_numbers, integer,
+        )
+    return ModalDefinition(subtype, initial, maximum, minimum, tuple(rows), *parameters)
+
 
 def create_modal_eigen_case(model, name: str) -> int:
     """

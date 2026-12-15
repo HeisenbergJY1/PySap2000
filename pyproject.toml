@@ -15,7 +15,7 @@ authors = [
 ]
 keywords = ["SAP2000", "structural-engineering", "FEM", "COM", "API"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
     "Topic :: Scientific/Engineering",

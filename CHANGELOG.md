@@ -1,5 +1,29 @@
 # Changelog
 
+## 3.0.0 — 2026-12-15
+
+Stable 3.0 SDK release for Windows with Python 3.9. Includes the changes from
+3.0.0rc1 and the additions below. SAP2000 26.3.0 was verified with isolated
+temporary models. Other SAP2000 versions remain compatibility targets.
+The MCP server is released separately.
+
+Install with `py -3.9 -m pip install "pysap2000==3.0.0"`.
+
+- Add opt-in name, geometry and section verification to single and batch
+  creation, with separate consent for binding a new frame to named joints.
+- Support grouped joint reactions, per-frame release read errors and scoped
+  nonlinear static output. Preserve restoration errors alongside query errors.
+- Read Eigen and Ritz definitions and include them in the optional
+  `load_cases` fingerprint domain.
+
+- Add seven verified load assignment methods to `PySap2000.bulk` for points,
+  frames and areas. Single-object load setters support opt-in `verify=True`.
+  On failure, `COMError.batch_result` records confirmed and unattempted objects.
+
+- Add opt-in conversion between SAP2000 display values and engineering or SI units
+  through `Quantity`, `UnitConversion.convert` and `UnitConversion.to_native`.
+- Correct the degree symbol in `Units.get_temp_unit` for Celsius and Fahrenheit.
+
 ## 3.0.0rc1 — 2026-12-14
 
 Release candidate for the PySap2000 SDK. Intended for evaluation on Windows
@@ -40,8 +64,8 @@ does not certify each version. The MCP server is released separately.
 
 ### Upgrade from 2.x
 
-- Use Python 3.9 and install the candidate explicitly:
-  `py -3.9 -m pip install "pysap2000==3.0.0rc1"`.
+- Use Python 3.9 and install the stable release explicitly:
+  `py -3.9 -m pip install "pysap2000==3.0.0"`.
 - Catch required-read failures and inspect `COMError.details`. Empty data now
   requires a successful, validated response. Singular point-result queries
   require exactly one row; use plural queries for multiple cases or steps.

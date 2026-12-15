@@ -61,25 +61,26 @@ class UnitSystem(IntEnum):
     TON_CM_C = 16     # Tonf, cm, C
 
 
-# Human-readable unit system labels (short form)
-UNIT_DESCRIPTIONS = {
-    UnitSystem.LB_IN_F: "lb-in-F",
-    UnitSystem.LB_FT_F: "lb-ft-F",
-    UnitSystem.KIP_IN_F: "kip-in-F",
-    UnitSystem.KIP_FT_F: "kip-ft-F",
-    UnitSystem.KN_MM_C: "kN-mm-C",
-    UnitSystem.KN_M_C: "kN-m-C",
-    UnitSystem.KGF_MM_C: "kgf-mm-C",
-    UnitSystem.KGF_M_C: "kgf-m-C",
-    UnitSystem.N_MM_C: "N-mm-C",
-    UnitSystem.N_M_C: "N-m-C",
-    UnitSystem.TON_MM_C: "tonf-mm-C",
-    UnitSystem.TON_M_C: "tonf-m-C",
-    UnitSystem.KN_CM_C: "kN-cm-C",
-    UnitSystem.KGF_CM_C: "kgf-cm-C",
-    UnitSystem.N_CM_C: "N-cm-C",
-    UnitSystem.TON_CM_C: "tonf-cm-C",
+# Single definition for the native force, length and temperature of each eUnits code.
+_UNIT_COMPONENTS = {
+    UnitSystem.LB_IN_F: ("lb", "in", "F"),
+    UnitSystem.LB_FT_F: ("lb", "ft", "F"),
+    UnitSystem.KIP_IN_F: ("kip", "in", "F"),
+    UnitSystem.KIP_FT_F: ("kip", "ft", "F"),
+    UnitSystem.KN_MM_C: ("kN", "mm", "C"),
+    UnitSystem.KN_M_C: ("kN", "m", "C"),
+    UnitSystem.KGF_MM_C: ("kgf", "mm", "C"),
+    UnitSystem.KGF_M_C: ("kgf", "m", "C"),
+    UnitSystem.N_MM_C: ("N", "mm", "C"),
+    UnitSystem.N_M_C: ("N", "m", "C"),
+    UnitSystem.TON_MM_C: ("tonf", "mm", "C"),
+    UnitSystem.TON_M_C: ("tonf", "m", "C"),
+    UnitSystem.KN_CM_C: ("kN", "cm", "C"),
+    UnitSystem.KGF_CM_C: ("kgf", "cm", "C"),
+    UnitSystem.N_CM_C: ("N", "cm", "C"),
+    UnitSystem.TON_CM_C: ("tonf", "cm", "C"),
 }
+UNIT_DESCRIPTIONS = {system: "-".join(parts) for system, parts in _UNIT_COMPONENTS.items()}
 
 
 class Units:
@@ -188,52 +189,14 @@ class Units:
     @staticmethod
     def get_force_unit(units: UnitSystem) -> str:
         """Return the force unit symbol for the given system."""
-        force_map = {
-            UnitSystem.LB_IN_F: "lb",
-            UnitSystem.LB_FT_F: "lb",
-            UnitSystem.KIP_IN_F: "kip",
-            UnitSystem.KIP_FT_F: "kip",
-            UnitSystem.KN_MM_C: "kN",
-            UnitSystem.KN_M_C: "kN",
-            UnitSystem.KGF_MM_C: "kgf",
-            UnitSystem.KGF_M_C: "kgf",
-            UnitSystem.N_MM_C: "N",
-            UnitSystem.N_M_C: "N",
-            UnitSystem.TON_MM_C: "tonf",
-            UnitSystem.TON_M_C: "tonf",
-            UnitSystem.KN_CM_C: "kN",
-            UnitSystem.KGF_CM_C: "kgf",
-            UnitSystem.N_CM_C: "N",
-            UnitSystem.TON_CM_C: "tonf",
-        }
-        return force_map.get(units, "")
-    
+        return _UNIT_COMPONENTS.get(units, ("", "", ""))[0]
+
     @staticmethod
     def get_length_unit(units: UnitSystem) -> str:
         """Return the length unit symbol for the given system."""
-        length_map = {
-            UnitSystem.LB_IN_F: "in",
-            UnitSystem.LB_FT_F: "ft",
-            UnitSystem.KIP_IN_F: "in",
-            UnitSystem.KIP_FT_F: "ft",
-            UnitSystem.KN_MM_C: "mm",
-            UnitSystem.KN_M_C: "m",
-            UnitSystem.KGF_MM_C: "mm",
-            UnitSystem.KGF_M_C: "m",
-            UnitSystem.N_MM_C: "mm",
-            UnitSystem.N_M_C: "m",
-            UnitSystem.TON_MM_C: "mm",
-            UnitSystem.TON_M_C: "m",
-            UnitSystem.KN_CM_C: "cm",
-            UnitSystem.KGF_CM_C: "cm",
-            UnitSystem.N_CM_C: "cm",
-            UnitSystem.TON_CM_C: "cm",
-        }
-        return length_map.get(units, "")
-    
+        return _UNIT_COMPONENTS.get(units, ("", "", ""))[1]
+
     @staticmethod
     def get_temp_unit(units: UnitSystem) -> str:
         """Return the temperature unit symbol for the given system."""
-        if units.value <= 4:
-            return "掳F"
-        return "掳C"
+        return "°" + _UNIT_COMPONENTS[units][2]

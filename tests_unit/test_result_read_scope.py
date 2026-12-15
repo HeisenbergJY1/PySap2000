@@ -679,3 +679,63 @@ def test_result_setup_writers_invalidate_table_metadata_before_native_write(
         else:
             assert writer(model, *args) == outcome
         assert observed_keys == [["After"]]
+
+
+def test_nonlinear_scope_nested_and_failure_evidence(monkeypatch):
+    model = FakeModel()
+    original = model.Results.Setup.state()
+    state = [3]
+
+    def change(m, value):
+        state.append(value)
+        return 0
+
+    monkeypatch.setattr(setup, "get_option_nl_static", lambda m: state[-1])
+    monkeypatch.setattr(setup, "set_option_nl_static", change)
+    with scope(model, load_cases=["LIVE"], nl_static_option=1):
+        with scope(model, nl_static_option=2):
+            assert state[-1] == 2
+        assert state[-1] == 1
+    assert state == [3, 1, 2, 1, 3] and model.Results.Setup.state() == original
+    monkeypatch.setattr(setup, "set_option_nl_static", lambda m, v: 7 if v == 3 else 0)
+    with pytest.raises(RuntimeError, match="original query") as exc:
+        with scope(model, load_cases=["LIVE"], nl_static_option=1):
+            model.fail("SetCaseSelectedForOutput", ("DEAD", True), (RuntimeError("case restore"),))
+            raise RuntimeError("original query")
+    assert len(exc.value.restore_failures) == 2
+    assert "case restore" in exc.value.restore_failures[0]
+    assert "7" in exc.value.restore_failures[1]
+
+
+def test_bulk_reactions_preserve_local_basis_filters_and_raw_row_budget():
+    from PySap2000 import bulk
+    model = FakeModel()
+    state = model.Results.Setup.state()
+    assert bulk.read_joint_reactions(model, []) == []
+    rows = bulk.read_joint_reactions(model, ["G"], group="G", load_cases=["LIVE"])
+    assert len(rows) == 1 and rows[0].load_case == "LIVE"
+    assert rows[0].metadata.coordinate_system == "local" and rows[0].obj == "G"
+    assert model.calls["JointReact"] == 1 and model.Results.Setup.state() == state
+    with pytest.raises(ValueError, match="max_rows"):
+        bulk.read_joint_reactions(model, ["missing"], max_rows=1)
+    assert model.Results.Setup.state() == state
+
+
+@pytest.mark.parametrize("failed_snapshot", ["selection", "nonlinear"])
+def test_failed_snapshot_does_not_write_either_output_setting(monkeypatch, failed_snapshot):
+    model = FakeModel()
+    writes = []
+
+    def fail(model):
+        raise RuntimeError("snapshot")
+
+    monkeypatch.setattr(setup, "get_option_nl_static", lambda model: 3)
+    monkeypatch.setattr(setup, "set_option_nl_static", lambda *args: writes.append("nl") or 0)
+    monkeypatch.setattr(setup, "restore_output_selection_state", lambda *args: writes.append("selection") or 0)
+    monkeypatch.setattr(setup, "deselect_all_cases_and_combos", lambda *args: writes.append("clear") or 0)
+    monkeypatch.setattr(setup, "get_output_selection_state" if failed_snapshot == "selection"
+                        else "get_option_nl_static", fail)
+    with pytest.raises(RuntimeError, match="snapshot"):
+        with scope(model, load_cases=["LIVE"], nl_static_option=1, preserve_output=True):
+            pytest.fail("Read must not start")
+    assert writes == []
