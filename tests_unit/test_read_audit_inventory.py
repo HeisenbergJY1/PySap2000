@@ -50,6 +50,16 @@ def test_new_and_changed_read_paths_must_be_reviewed(tmp_path, inventory):
         assert len(errors) == 1 and expected in errors[0]
 
 
+def test_fingerprint_preserves_type_params_text_in_string_literals(tmp_path):
+    src = tmp_path / "read.py"
+    source = "def get_item(model):\n    return model.GetRaw()[0], ', type_params=[]'\n"
+    src.write_text(source)
+    first, = SCRIPT["audit"](tmp_path)["findings"]
+    src.write_text(source.replace(", type_params=[]", ""))
+    second, = SCRIPT["audit"](tmp_path)["findings"]
+    assert first["digest"] != second["digest"]
+
+
 def test_history_and_decisions_cannot_silently_disappear(tmp_path, inventory):
     with SCRIPT["LEDGER"].open(encoding="utf-8-sig", newline="") as fh:
         rows = list(csv.DictReader(fh))

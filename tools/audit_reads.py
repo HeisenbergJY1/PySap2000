@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "PySap2000"
@@ -16,6 +17,15 @@ def local_nodes(node):
         if not isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             yield child
             yield from local_nodes(child)
+
+
+def stable_ast_dump(node):
+    """Ignore the empty ``type_params`` field added to AST nodes in Python 3.12."""
+    tree = deepcopy(node)
+    for child in ast.walk(tree):
+        if getattr(child, "type_params", None) == []:
+            del child.type_params
+    return ast.dump(tree)
 
 
 LEDGER = Path(__file__).with_name("read_audit.csv")
@@ -106,7 +116,7 @@ def audit(root=ROOT):
                             line=fn.lineno,
                             function=(owners[fn] + "." if fn in owners else "") + fn.name,
                             risks=risks,
-                            digest=hashlib.sha256(ast.dump(fn).encode()).hexdigest()[:20],
+                            digest=hashlib.sha256(stable_ast_dump(fn).encode()).hexdigest()[:20],
                             native=native,
                         )
                     )

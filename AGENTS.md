@@ -9,7 +9,7 @@ PySap2000 is a Python wrapper for SAP2000 structural analysis software, using co
 **Critical Requirements:**
 - Windows only (SAP2000 COM interface limitation)
 - SAP2000 must be running before connecting
-- Python 3.9.x only (`>=3.9,<3.10`)
+- Python 3.9–3.12 (`>=3.9,<3.13`); use Python 3.12 for development and MCP
 
 ## Development Commands
 

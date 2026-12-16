@@ -1,4 +1,4 @@
-"""The Rhino host and published package use the same Python 3.9 contract."""
+"""The SDK supports Python 3.9 through 3.12, including the Rhino host runtime."""
 
 import inspect
 from pathlib import Path
@@ -13,10 +13,10 @@ except ModuleNotFoundError:
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_package_and_development_interpreter_are_locked_to_python39():
+def test_package_supports_python39_through_python312_and_develops_on_312():
     metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert metadata["project"]["requires-python"] == ">=3.9,<3.10"
-    assert (ROOT / ".python-version").read_text().strip() == "3.9"
+    assert metadata["project"]["requires-python"] == ">=3.9,<3.13"
+    assert (ROOT / ".python-version").read_text().strip() == "3.12"
 
 
 @pytest.mark.parametrize(

@@ -5,40 +5,50 @@ Python wrapper for SAP2000. It uses `comtypes` to call the COM API and exposes a
 ## Requirements
 
 - Windows (SAP2000 COM is Windows-only)
-- Python 3.9.x only (`>=3.9,<3.10`), matching the Rhino host runtime
+- Python 3.9 through 3.12 (`>=3.9,<3.13`); Python 3.9 remains supported for
+  Rhino hosts, while Python 3.12 is the recommended development and MCP runtime
 - SAP2000 v24 or later is the compatibility target. This release has been
   validated on SAP2000 26.3.0; other versions still require validation.
 
 ## Installation
 
-Install this release with Python 3.9:
+Install this checkout with Python 3.12:
 
 ```bash
-py -3.9 -m pip install "pysap2000==3.0.0"
+py -3.12 -m pip install .
 ```
+
+Install the published 3.1.0 release with Python 3.12:
+
+```bash
+py -3.12 -m pip install "pysap2000==3.1.0"
+```
+
+Python 3.9 through 3.12 are supported. Python 3.12 is also the runtime used by
+both the MCP frontend and its COM worker.
 
 Optional visualization dependencies:
 
 ```bash
-py -3.9 -m pip install "pysap2000[vis]==3.0.0"
+py -3.12 -m pip install "pysap2000[vis]==3.1.0"
 
 # Compatibility alias for all supported optional library dependencies
-py -3.9 -m pip install "pysap2000[all]==3.0.0"
+py -3.12 -m pip install "pysap2000[all]==3.1.0"
 ```
 
 The former `agent` and `converters` extras are no longer provided. The base
 installation requires only `comtypes`; visualization dependencies remain optional.
-Review the [3.0 migration notes](https://github.com/HeisenbergJY1/PySap2000/blob/v3.0.0/CHANGELOG.md)
+Review the [3.1 migration notes](https://github.com/HeisenbergJY1/PySap2000/blob/v3.1.0/CHANGELOG.md)
 before upgrading automation from 2.x.
 
 ## Development with uv
 
 This repository uses `uv` as the primary development workflow.
 
-Install Python 3.9 and create the project environment:
+Install Python 3.12 and create the project environment:
 
 ```bash
-uv python install 3.9
+uv python install 3.12
 uv sync
 ```
 
@@ -57,7 +67,7 @@ uv run python -c "import PySap2000"
 # Offline tests (default; no SAP2000 connection)
 uv run pytest
 
-# Check the reviewed read inventory on Python 3.9
+# Check the reviewed read inventory
 uv run python tools/audit_reads.py --check
 
 # Fast import, native signature and result-layout smoke tests (no SAP2000)
@@ -920,7 +930,7 @@ calls, every SAP2000 feature, or every installed SAP2000 version.
 Local real-model validation uses SAP2000 26.3.0. The isolated live suite includes
 native table editing, a nonlinear cable with axial-force equilibrium, and a steel
 design summary, in addition to the existing geometry, load, shell and cantilever
-checks. CI is configured for Python 3.9 and clean wheel installation;
+checks. CI is configured for Python 3.9–3.12 and clean wheel installation;
 remote CI results and other SAP2000 versions require their own verification.
 
 

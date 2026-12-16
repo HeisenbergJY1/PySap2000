@@ -1,8 +1,39 @@
 # Engineering evidence: SDK usage and limits
 
-Use Python 3.9 with an installed PySap2000 build. Only the reads shown inside
+Use Python 3.9–3.12 with an installed PySap2000 build. Only the reads shown inside
 `Application` need SAP2000. Use a stable model and display system during each
 operation. No example changes the model, runs a solver or performs design.
+
+## Python 3.12 alignment — 2026-12-16
+
+The SDK supports Python 3.9–3.12, and the development interpreter is Python
+3.12. The MCP frontend and isolated COM worker both use Python 3.12. Their
+separate environments preserve the protocol/COM dependency boundary.
+
+| Check | Passed | Skipped |
+| --- | ---: | ---: |
+| SDK offline, Python 3.9.25 | 1,842 | 24 |
+| SDK offline, Python 3.12.13 | 1,842 | 24 |
+| Isolated SAP2000 26.3, Python 3.12.13 | 51 | 20 |
+| MCP frontend, Python 3.12.13 | 491 | 1 |
+| MCP worker, Python 3.12.13 | 1,501 | 5 |
+
+The live suite created and closed its own SAP2000 instance and used temporary
+models. Its 20 skips are the opt-in Rhino runtime suite. MCP skips are Windows
+symlink privilege checks. Both Python versions passed the unchanged read-review
+ledger after normalizing Python 3.12's empty AST `type_params` field; string
+literals and nonempty type parameters still contribute to the digest.
+
+SDK and MCP source distributions and wheels passed `twine check --strict`.
+Fresh SDK wheel environments on Python 3.9 and 3.12 imported all 29 package
+namespaces outside the checkout. Fresh Python 3.12 MCP frontend and worker
+environments passed archive-hash, dependency-separation and console-launcher
+checks; all 107 worker operations resolved. All five offline stdio contract
+profiles passed with the real Python 3.12 worker diagnostics handshake.
+
+CI now covers SDK Python 3.9, 3.10, 3.11 and 3.12; hosted CI and local 3.10/3.11
+runs were not performed here. The previously published Python 3.9-only 3.0.0
+artifacts are unchanged; this source change has not been published.
 
 ## Inspect once, choose the checks
 

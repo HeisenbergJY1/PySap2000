@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.1.0 — 2026-12-16
+
+- Support Python 3.9 through 3.12 and use Python 3.12 as the development
+  interpreter, matching both MCP server processes.
+- Run CI on all four supported Python versions and preserve existing read-audit
+  digests across Python 3.12's AST change.
+
+PySap2000 and the MCP server are released together at 3.1.0. SAP2000 26.3.0
+was verified with isolated temporary models on Python 3.12. Python 3.10 and
+3.11 are covered by CI configuration; hosted CI results are recorded on the
+release commit.
+
+Install with `py -3.12 -m pip install "pysap2000==3.1.0"`. Python 3.9 remains
+supported, including for Rhino hosts.
+
 ## 3.0.0 — 2026-12-15
 
 Stable 3.0 SDK release for Windows with Python 3.9. Includes the changes from
