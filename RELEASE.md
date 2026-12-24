@@ -1,8 +1,6 @@
-# PySap2000 3.1.0 release procedure
+# PySap2000 3.2.0 release procedure
 
-This SDK release is paired with `sap2000-mcp-server==3.1.0`. Publish the SDK
-first so the MCP repository can pin its exact wheel and SHA-256 in CI. The SDK
-release is `pysap2000==3.1.0` and GitHub release `v3.1.0` in
+The SDK version is `pysap2000==3.2.0`. Its planned GitHub tag is `v3.2.0` in
 `HeisenbergJY1/PySap2000`. `CHANGELOG.md` supplies the public release notes.
 
 ## Release inputs
@@ -43,7 +41,7 @@ Publish only the checked artifacts; do not rebuild during upload. Before making
 the release public, push the release source and run the Windows offline workflow
 on that exact commit. Local verification does not count as hosted CI.
 
-Tag that commit `v3.1.0`, upload the wheel and source archive to PyPI, and
+Tag that commit `v3.2.0`, upload the wheel and source archive to PyPI, and
 create the GitHub release with its prerelease flag disabled. Attach both Python
 archives, the SHA-256 list and the verification report. Mark it as the latest
 stable GitHub release. Credentials belong in the publishing tool's
@@ -52,5 +50,5 @@ credential store or environment, not in the repository.
 After upload, verify the public artifact hashes, exact-version installation and
 GitHub release flag. Record publication separately from local preparation.
 The tag, source commit and uploaded archives must refer to the same release.
-Then update the MCP repository's pinned SDK URL and digest, run its hosted CI,
-and publish the matching MCP 3.1.0 package and `mcp-v3.1.0` GitHub release.
+The MCP dependency update and migration of client compatibility code are separate work.
+An SDK build does not update installed clients.

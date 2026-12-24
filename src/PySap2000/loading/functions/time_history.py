@@ -29,7 +29,7 @@ from PySap2000.com_helper import (
     valid_numbers,
 )
 
-from typing import List, Tuple
+from typing import List, Sequence, Tuple, Union
 from dataclasses import dataclass
 
 
@@ -401,7 +401,7 @@ def set_func_th_user(
     name: str,
     times: List[float],
     values: List[float]
-) -> int:
+) -> Union[int, Sequence[object]]:
     """
     Set a user-defined time-history function.
     
@@ -412,7 +412,7 @@ def set_func_th_user(
         values: List of values
         
     Returns:
-        `0` if successful.
+        Raw native reply including any output arrays. Use com_ret(reply) for the status code.
     """
     num = len(times)
     invalidate_table_metadata(model)
@@ -451,7 +451,7 @@ def set_func_th_user_periodic(
     times: List[float],
     values: List[float],
     cycles: int
-) -> int:
+) -> Union[int, Sequence[object]]:
     """
     Set a user-defined periodic time-history function.
     
@@ -463,7 +463,7 @@ def set_func_th_user_periodic(
         cycles: Number of cycles
         
     Returns:
-        `0` if successful.
+        Raw native reply including any output arrays. Use com_ret(reply) for the status code.
     """
     num = len(times)
     invalidate_table_metadata(model)

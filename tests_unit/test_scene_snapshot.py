@@ -579,31 +579,27 @@ def test_shared_profiles_resolve_same_named_properties_by_object_kind(model):
     _assert_collision_profiles(profiles)
 
 
-def test_rhino_keeps_native_names_and_resolves_typed_profiles(model, monkeypatch):
+def test_rhino_keeps_native_names_and_resolves_typed_profiles(model):
     pytest.importorskip("numpy")
     from PySap2000.visualization.rhino import scene_builder
+    from PySap2000.visualization.rhino.host import _object_name, _placement_parts
+
     _collide_cable_names(model)
     _collide_section_names(model)
     scene = replace(extract_scene(model), areas=())
     names, layers, profiles = [], [], []
-    fake_rs = SimpleNamespace(
-        EnableRedraw=lambda *args: None,
-        IsLayer=lambda *args: True,
-        CurrentLayer=layers.append,
-        ObjectName=lambda guid, name: names.append(name),
-        ObjectColor=lambda *args: None,
-        ZoomExtents=lambda: None,
-    )
-    monkeypatch.setattr(scene_builder, "rs", fake_rs, raising=False)
-    monkeypatch.setattr(scene_builder, "RHINO_AVAILABLE", True)
-    builder = scene_builder.RhinoSceneBuilder()
 
-    def extrude(outer, inner, start, end):
-        profiles.append(outer)
+    def add(item, prepared, layer_name, **routing):
+        names.append(_object_name(item, routing["organize_by_geometry"]))
+        layers.append("::".join(_placement_parts(item, layer_name, **routing)))
+        profiles.append(item.outer)
         return f"guid-{len(profiles)}"
 
-    monkeypatch.setattr(builder, "_extrude_profile_along_axis", extrude)
-    result = builder.build_scene(scene, num_segments=16)
+    host = SimpleNamespace(add=add, begin_edit=lambda: 1, end_edit=lambda token: None,
+                           zoom_extents=lambda: None, owned_objects=lambda *args, **kwargs: {})
+    builder = scene_builder.RhinoSceneBuilder(_host=host)
+    options = scene_builder.DisplayOptions(solid=True, kinds=frozenset({"frame", "cable"}))
+    result = builder.build_scene(scene, num_segments=16, options=options)
 
     assert result["stats"]["success"] == 4 and result["stats"]["failed"] == 0
     assert names == ["f1", "f2", "f1", "f2"]

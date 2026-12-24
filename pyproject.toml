@@ -87,6 +87,7 @@ packages = [
     "PySap2000.comparison",
     "PySap2000.link",
     "PySap2000.loading",
+    "PySap2000.loading.cases",
     "PySap2000.loading.functions",
     "PySap2000.loads",
     "PySap2000.named_assigns",

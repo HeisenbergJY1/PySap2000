@@ -19,7 +19,7 @@ class JointDisplResult:
     SAP2000 API: Results.JointDispl
     
     Attributes:
-        obj: Point object name
+        obj: Point object name, or an empty string for generated analysis points
         elm: Point element name
         load_case: Load case or combination name
         step_type: Step type
@@ -53,7 +53,7 @@ class JointReactResult:
     SAP2000 API: Results.JointReact
     
     Attributes:
-        obj: Point object name
+        obj: Point object name, or an empty string for generated analysis points
         elm: Point element name
         load_case: Load case or combination name
         step_type: Step type
@@ -215,7 +215,7 @@ class ModeShapeResult:
     SAP2000 API: Results.ModeShape
     
     Attributes:
-        obj: Point object name
+        obj: Point object name, or an empty string for generated analysis points
         elm: Point element name
         load_case: Modal case name
         step_type: Step type, always `"Mode"`

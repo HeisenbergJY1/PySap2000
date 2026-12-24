@@ -66,7 +66,7 @@ def get_joint_displ(
     
     num = result_count(
         result, context="Results.JointDispl", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -85,7 +85,7 @@ def get_joint_displ(
         return [
             JointDisplResult(
                 metadata=metadata,
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
@@ -136,7 +136,7 @@ def get_joint_react(
     
     num = result_count(
         result, context="Results.JointReact", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -155,7 +155,7 @@ def get_joint_react(
         return [
             JointReactResult(
                 metadata=metadata,
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
@@ -197,7 +197,7 @@ def get_joint_displ_abs(
     from ._validation import result_count
     num = result_count(
         result, context="Results.JointDisplAbs", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -215,7 +215,7 @@ def get_joint_displ_abs(
         
         return [
             JointDisplAbsResult(
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
@@ -257,7 +257,7 @@ def get_joint_acc(
     from ._validation import result_count
     num = result_count(
         result, context="Results.JointAcc", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -275,7 +275,7 @@ def get_joint_acc(
         
         return [
             JointAccResult(
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
@@ -317,7 +317,7 @@ def get_joint_acc_abs(
     from ._validation import result_count
     num = result_count(
         result, context="Results.JointAccAbs", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -335,7 +335,7 @@ def get_joint_acc_abs(
         
         return [
             JointAccAbsResult(
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
@@ -377,7 +377,7 @@ def get_joint_vel(
     from ._validation import result_count
     num = result_count(
         result, context="Results.JointVel", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -395,7 +395,7 @@ def get_joint_vel(
         
         return [
             JointVelResult(
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
@@ -437,7 +437,7 @@ def get_joint_vel_abs(
     from ._validation import result_count
     num = result_count(
         result, context="Results.JointVelAbs", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -455,7 +455,7 @@ def get_joint_vel_abs(
         
         return [
             JointVelAbsResult(
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
@@ -478,6 +478,6 @@ def get_joint_resp_spec(model, name: str, item_type: ItemTypeElm = ItemTypeElm.O
     result = native_read("Results.JointRespSpec", name, lambda: model.Results.JointRespSpec(name, int(item_type), named_set, 0, [], [], [], [], [], [], [], [], []))
     count = result_count(
         result, context="Results.JointRespSpec", array_indices=range(1, 10),
-        string_indices=(1, 2, 3, 4), integer_indices=(5,),
+        string_indices=(1, 2, 3, 4), integer_indices=(5,), joint_identity=True,
     )
-    return [JointRespSpecResult(obj=result[1][i], elm=result[2][i], load_case=result[3][i], coord_sys=result[4][i], direction=result[5][i], damping=result[6][i], spec_widening=result[7][i], abscissa_value=result[8][i], ordinate_value=result[9][i]) for i in range(count)]
+    return [JointRespSpecResult(obj=result[1][i] or "", elm=result[2][i], load_case=result[3][i], coord_sys=result[4][i], direction=result[5][i], damping=result[6][i], spec_widening=result[7][i], abscissa_value=result[8][i], ordinate_value=result[9][i]) for i in range(count)]

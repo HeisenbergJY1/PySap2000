@@ -6,7 +6,7 @@ from PySap2000.exceptions import COMError, ResultError
 
 
 def result_count(result, *, context, array_indices, string_indices=(), integer_indices=(),
-                 scalar_indices=(), step_type_index=None, allow_trailing_values=False):
+                 scalar_indices=(), step_type_index=None, allow_trailing_values=False, joint_identity=False):
     """All remaining columns are finite doubles. SAP omits StepType for static steps."""
     native = native_return_code(result)
     code = com_ret(result, context=context)
@@ -36,8 +36,13 @@ def result_count(result, *, context, array_indices, string_indices=(), integer_i
         if allow_trailing_values:
             values = values[:count]
         if index in string_indices:
-            if any(not isinstance(v, str) and not (v is None and index == step_type_index) for v in values):
+            # Generated analysis points can lack a geometric object. Only
+            # point readers opt in, and the element remains mandatory.
+            nullable = index == step_type_index or (joint_identity and index == 1)
+            if any(not isinstance(v, str) and not (v is None and nullable) for v in values):
                 invalid("Invalid text result value", index=index)
+            if joint_identity and index == 2 and any(not v.strip() for v in values):
+                invalid("Missing point element identifier", index=index)
         elif index in integer_indices:
             if any(type(v) is not int for v in values):
                 invalid("Invalid integer result value", index=index)

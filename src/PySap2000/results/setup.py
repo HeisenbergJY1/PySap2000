@@ -24,10 +24,14 @@ SAP2000 API:
 
 from contextlib import contextmanager
 from copy import deepcopy
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 from PySap2000._names import normalize_names
 from PySap2000._mutation import invalidate_table_metadata
-from PySap2000.com_helper import boolean, com_ret, integer, required_values, valid_numbers
+from PySap2000.com_helper import (
+    boolean, com_ret, integer, native_read, read_name_list, required_fields,
+    required_values, valid_name, valid_numbers,
+)
+from PySap2000.contracts import model_operation
 from PySap2000.exceptions import PySap2000Error, ResultError
 from PySap2000.logger import get_logger
 from ._read_context import _ReadContext, _UnitContext, _contexts, current_context, invalidate_selection
@@ -476,6 +480,133 @@ def set_option_base_react_loc(model, gx: float, gy: float, gz: float) -> int:
 # Buckling mode options
 # =============================================================================
 
+class ModeRange(NamedTuple):
+    """Native start and end mode indices plus the independent all-modes switch."""
+
+    start: int
+    end: int
+    all_modes: bool = False
+
+
+def _valid_range(start, end, all_modes):
+    return (integer(start) and integer(end) and boolean(all_modes)
+            and (all_modes or 1 <= start <= end))
+
+
+def get_mode_shape_range(model) -> ModeRange:
+    """Return the full vibration-mode selection for lossless restoration."""
+    return ModeRange(*required_fields(
+        "Results.Setup.GetOptionModeShape", "options",
+        lambda: model.Results.Setup.GetOptionModeShape(0, 0, False), 3, validate=_valid_range,
+    ))
+
+
+def get_buckling_mode_range(model) -> ModeRange:
+    """Return the full buckling-mode selection for lossless restoration."""
+    return ModeRange(*required_fields(
+        "Results.Setup.GetOptionBucklingMode", "options",
+        lambda: model.Results.Setup.GetOptionBucklingMode(0, 0, False), 3, validate=_valid_range,
+    ))
+
+
+@model_operation(read_only=True)
+def get_section_cut_names(model) -> List[str]:
+    """Return verified section-cut names in the native order."""
+    return read_name_list(model, "SectCut")
+
+
+@model_operation(read_only=True)
+def get_analysis_point_names(model) -> List[str]:
+    """Include analysis points generated during meshing, even without objects."""
+    return read_name_list(model, "PointElm")
+
+
+def _apply_output_option(model, label, getter, setter, target):
+    _checked_selection(native_read(label, "options", lambda: setter(model, *target)), label)
+    actual = getter(model)
+    actual = actual if isinstance(actual, ModeRange) else (actual,)
+    if actual != target:
+        raise ResultError("Result option readback differs from the request",
+                          details={"context": label, "expected": target, "actual": actual})
+
+
+@contextmanager
+def result_options_scope(
+    model, *, modal_history: Optional[int] = None, direct_history: Optional[int] = None,
+    multi_step_static: Optional[int] = None, nl_static: Optional[int] = None,
+    mode_shape: Optional[ModeRange] = None, buckling_mode: Optional[ModeRange] = None,
+    section_cuts: Optional[List[str]] = None,
+) -> Iterator[None]:
+    """Temporarily configure output alongside result_read_scope.
+
+    Modes are 1 (envelope), 2 (step-by-step), 3 (last step). Named cuts are
+    enabled without deselecting other cuts. Only requested options are captured.
+    Verify every switch and restoration. A failed restoration is attached to
+    the primary exception as restore_failures, or raised when the query succeeded.
+    """
+    plan = []
+    for label, requested, getter, setter in (
+        ("ModalHist", modal_history, get_option_modal_hist, set_option_modal_hist),
+        ("DirectHist", direct_history, get_option_direct_hist, set_option_direct_hist),
+        ("MultiStepStatic", multi_step_static, get_option_multi_step_static, set_option_multi_step_static),
+        ("NLStatic", nl_static, get_option_nl_static, set_option_nl_static),
+    ):
+        if requested is None:
+            continue
+        if not integer(requested) or requested not in (1, 2, 3):
+            raise ValueError(f"{label} requires 1, 2 or 3")
+        previous = getter(model)
+        if previous not in (1, 2, 3):
+            raise ResultError(f"Invalid initial {label} output mode")
+        plan.append((label, getter, setter, (previous,), (requested,)))
+    for label, requested, getter, setter in (
+        ("ModeShape", mode_shape, get_mode_shape_range, set_option_mode_shape),
+        ("BucklingMode", buckling_mode, get_buckling_mode_range, set_option_buckling_mode),
+    ):
+        if requested is None:
+            continue
+        if not isinstance(requested, ModeRange) or not _valid_range(*requested):
+            raise ValueError(f"{label} requires a valid ModeRange")
+        plan.append((label, getter, setter, getter(model), requested))
+    if section_cuts is not None:
+        if (not isinstance(section_cuts, (tuple, list)) or not all(map(valid_name, section_cuts))
+                or len(set(section_cuts)) != len(section_cuts)):
+            raise ValueError("Expected distinct section cut names")
+        for name in section_cuts:
+            def get_cut(m, cut=name):
+                return get_section_cut_selected_for_output(m, cut)
+
+            def set_cut(m, flag, cut=name):
+                return set_section_cut_selected_for_output(m, cut, flag)
+
+            plan.append((f"SectionCut({name})", get_cut, set_cut, (get_cut(model),), (True,)))
+
+    # Finish all snapshots before the first write. SAP can change state even
+    # when returning a failed setter status, so register the undo first.
+    undo = []
+    primary = None
+    try:
+        for label, getter, setter, previous, requested in plan:
+            if previous != requested:
+                undo.append((label, getter, setter, previous))
+                _apply_output_option(model, label, getter, setter, requested)
+        yield
+    except BaseException as exc:
+        primary = exc
+        raise
+    finally:
+        failed = None
+        for label, getter, setter, previous in reversed(undo):
+            try:
+                _apply_output_option(model, label, getter, setter, previous)
+            except Exception as exc:
+                if failed is None:
+                    failed = exc
+                _record_restore_failure(primary if primary is not None else failed, label, exc)
+        if primary is None and failed is not None:
+            raise failed
+
+
 def get_option_buckling_mode(model) -> int:
     """
     Get the buckling mode result option.
@@ -486,8 +617,7 @@ def get_option_buckling_mode(model) -> int:
     Returns:
         Buckling mode number (1-based).
     """
-    return required_values("Results.Setup.GetOptionBucklingMode", "options",
-                           lambda: model.Results.Setup.GetOptionBucklingMode(0, 0, False), integer, integer, boolean)[0]
+    return get_buckling_mode_range(model).start
 
 
 def set_option_buckling_mode(model, buckling_mode_num: int, end_mode: int = None, all_modes: bool = False) -> int:
@@ -588,26 +718,30 @@ def get_option_mode_shape(model) -> Tuple[int, int]:
         model: SAP2000 SapModel object
         
     Returns:
-        Tuple `(mode_num, run_case_num)`.
+        Tuple `(start_mode, end_mode)`. Use `get_mode_shape_range` for all three fields.
     """
-    return required_values("Results.Setup.GetOptionModeShape", "options",
-                           lambda: model.Results.Setup.GetOptionModeShape(0, 0, False), integer, integer, boolean)[:2]
+    return get_mode_shape_range(model)[:2]
 
 
-def set_option_mode_shape(model, mode_num: int, run_case_num: int = 1) -> int:
+def set_option_mode_shape(model, mode_num: int, run_case_num: int = 1, all_modes: Optional[bool] = None) -> int:
     """
     Set the mode-shape result option.
     
     Args:
         model: SAP2000 SapModel object
         mode_num: Mode number (1-based)
-        run_case_num: Run-case number (1-based)
+        run_case_num: End mode (legacy argument name, 1-based)
+        all_modes: Report all calculated modes regardless of the range
         
     Returns:
         `0` if successful.
     """
     invalidate_table_metadata(model)
-    return com_ret(model.Results.Setup.SetOptionModeShape(mode_num, run_case_num))
+    if all_modes is not None:
+        return com_ret(model.Results.Setup.SetOptionModeShape(mode_num, run_case_num, all_modes),
+                       context="Results.Setup.SetOptionModeShape")
+    return com_ret(model.Results.Setup.SetOptionModeShape(mode_num, run_case_num),
+                   context="Results.Setup.SetOptionModeShape")
 
 
 # =============================================================================

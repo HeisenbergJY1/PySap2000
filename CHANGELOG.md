@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.0
+
+- Add typed case definitions for response spectrum and four time-history case types, plus a lightweight output-grid query. Preserve current display units and ordered excitations.
+- Add checked, temporary output options for histories, static steps, vibration and buckling ranges, and named cuts. Keep legacy getters and imports.
+- Accept generated analysis points without a geometric object name when the point element is identified. Expose analysis point and section cut inventories.
+- Handle verified trailing padding in restricted SAP2000 26.3 vibration modes. Keep malformed and incomplete results visible to callers.
+- Document native reply arrays for custom excitation function setters. Their runtime return values remain unchanged.
+
 ## 3.1.0 — 2026-12-16
 
 - Support Python 3.9 through 3.12 and use Python 3.12 as the development

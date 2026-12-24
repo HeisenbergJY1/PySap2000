@@ -22,7 +22,7 @@ from PySap2000.com_helper import (
     valid_numbers,
 )
 
-from typing import List, Tuple
+from typing import List, Sequence, Tuple, Union
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -171,7 +171,7 @@ def set_func_rs_user(
     periods: List[float],
     values: List[float],
     damping_ratio: float = 0.05
-) -> int:
+) -> Union[int, Sequence[object]]:
     """
     Set a user-defined response-spectrum function.
     
@@ -183,7 +183,7 @@ def set_func_rs_user(
         damping_ratio: Damping ratio
         
     Returns:
-        `0` if successful.
+        Raw native reply including any output arrays. Use com_ret(reply) for the status code.
     """
     num = len(periods)
     invalidate_table_metadata(model)

@@ -4,6 +4,60 @@ Use Python 3.9–3.12 with an installed PySap2000 build. Only the reads shown in
 `Application` need SAP2000. Use a stable model and display system during each
 operation. No example changes the model, runs a solver or performs design.
 
+## Dynamic cases and result options in 3.2.0
+
+`PySap2000.loading.cases` implements the readers re-exported from `PySap2000.loading`.
+Excitation curves stay in `loading.functions`. The interfaces use SAP2000 26.3
+case settings. A definition does not establish analysis completion or result freshness.
+
+| Reader | Returned evidence |
+| --- | --- |
+| `get_time_history_definition(model, name)` | Linear or nonlinear, modal or direct integration. Ordered loads, arrival times in seconds, time scales, output grid, damping, and applicable initial case, integration or solver controls. |
+| `get_time_history_step(model, name)` | Validated case type followed by the output step count and spacing in seconds. No loads or damping queries. |
+| `get_response_spectrum_definition(model, name)` | Excitations, modal source, damping and mode overrides, directional and modal combinations, rigid combination, eccentricity and overrides. |
+
+Quantities retain the present SAP length unit. Check each load's `scale_unit`.
+Translational acceleration factors use display length/s². Rotational factors and
+load-pattern multipliers are dimensionless. The spectrum eccentricity is a ratio.
+Diaphragm overrides are lengths. Blank excitation axes imply Global. Damping
+points use the `axis_unit` of the active definition. Frequencies use Hz, periods
+use s, and damping values are fractions. Non-applicable inputs are omitted or
+set to None. The direct-integration HHT method exposes its input alpha.
+Never combine unrelated component maxima as a common physical state.
+
+The existing custom function setters preserve their native output arrays.
+For `set_func_th_user`, `set_func_th_user_periodic` and `set_func_rs_user`,
+read the native status with `PySap2000.com_helper.com_ret(reply)`.
+
+### Result settings and generated nodes
+
+- `results.result_options_scope` can be nested with `result_read_scope`.
+  Use `modal_history`, `direct_history`, `nl_static` or `multi_step_static` for
+  step modes. `mode_shape` and `buckling_mode` take `ModeRange(start, end, all_modes)`.
+  `section_cuts` temporarily enables the named cuts. Other cuts remain selected
+  if they were already selected. Only settings requested by this scope are managed.
+  Do not change these settings independently while the scope is active.
+- All requested settings are read before changes. Each change and restoration
+  is checked by readback. Inspect `restore_failures` if restoring state also
+  fails during a query error. Do not continue assuming the original state.
+- `get_mode_shape_range` and `get_buckling_mode_range` retain all three values.
+  The older getters still return a pair and a single integer respectively.
+  Scope a named point explicitly with `ItemTypeElm.OBJECT_ELM` when calling
+  `get_mode_shape`, whose default selects a group.
+- A restricted ModeShape query on SAP2000 26.3 can return the capacity of the
+  all-mode array. Only a null-text, zero-numeric suffix after a complete selected
+  range for each reported case and point is discarded. Missing modes, nonzero
+  suffixes and inconsistent arrays fail validation.
+- For generated joints `obj` may be an empty string. Match on `elm` against
+  `get_analysis_point_names(model)` and shell `point_elm`. Group results can
+  include indirectly associated points. Check coverage and request missing
+  elements individually with `ItemTypeElm.ELEMENT`. Never fabricate geometric
+  objects for generated points. `get_section_cut_names(model)` lists defined cuts.
+
+The isolated regression in `tests_live/test_dynamic_cases.py` creates new models
+for four time histories, a response spectrum and a meshed plate in two unit
+systems. These fixtures exercise result retrieval, not structural design checks.
+
 ## Python 3.12 alignment — 2026-12-16
 
 The SDK supports Python 3.9–3.12, and the development interpreter is Python

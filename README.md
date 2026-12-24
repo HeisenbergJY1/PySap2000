@@ -18,22 +18,22 @@ Install this checkout with Python 3.12:
 py -3.12 -m pip install .
 ```
 
-Install the published 3.1.0 release with Python 3.12:
+Install the locally verified 3.2.0 wheel from the directory containing the archive:
 
 ```bash
-py -3.12 -m pip install "pysap2000==3.1.0"
+py -3.12 -m pip install ./pysap2000-3.2.0-py3-none-any.whl
 ```
 
 Python 3.9 through 3.12 are supported. Python 3.12 is also the runtime used by
 both the MCP frontend and its COM worker.
 
-Optional visualization dependencies:
+Optional visualization dependencies from the source checkout:
 
 ```bash
-py -3.12 -m pip install "pysap2000[vis]==3.1.0"
+py -3.12 -m pip install ".[vis]"
 
 # Compatibility alias for all supported optional library dependencies
-py -3.12 -m pip install "pysap2000[all]==3.1.0"
+py -3.12 -m pip install ".[all]"
 ```
 
 The former `agent` and `converters` extras are no longer provided. The base
@@ -257,6 +257,33 @@ units during a call. `find_coincident_points()`, `find_short_frames()`,
   and invalid case load arrays now raise rather than synthesizing defaults.
   `LoadCase.get_by_name` requires an existing case. Use `get_name_list` for
   optional lookups instead of treating a failed COM call as a missing case.
+
+## Dynamic cases and saved results
+
+Use the exact case and joint names in the active model. The following example
+assumes a saved analysis with a time history named `TH-X`, a spectrum case
+named `RS-X` and an existing point object named `TIP`.
+
+```python
+from PySap2000 import Application
+from PySap2000.loading import get_time_history_definition, get_response_spectrum_definition
+from PySap2000.results import get_joint_displ, result_options_scope, result_read_scope
+
+with Application() as app:
+    model = app.model
+    history = get_time_history_definition(model, "TH-X")
+    spectrum = get_response_spectrum_definition(model, "RS-X")
+    with result_read_scope(model, load_cases=["TH-X"]):
+        with result_options_scope(model, modal_history=2, direct_history=2):
+            rows = get_joint_displ(model, "TIP")
+```
+
+Use `get_time_history_step(model, name)` for the grid alone. The definition
+describes the requested output grid. Check returned rows separately for saved
+times and verify analysis completion. Output modes 1, 2 and 3 mean envelopes,
+step by step and last step. Keep display units fixed during a read.
+See [engineering evidence](ENGINEERING_EVIDENCE.md) for scope restoration,
+generated points and the units of excitation scale factors.
 
 ## Result statistics and comparison
 

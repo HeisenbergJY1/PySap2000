@@ -18,7 +18,7 @@ from .data_classes import (
     ModalPeriodResult, ModeShapeResult, ModalMassRatioResult,
     ModalLoadParticipationRatioResult, ModalParticipationFactorResult,
 )
-from PySap2000.com_helper import com_data, native_read
+from PySap2000.com_helper import com_data, native_read, native_return_code, valid_columns, valid_name, valid_numbers
 
 
 def get_modal_period(model) -> List[ModalPeriodResult]:
@@ -78,6 +78,41 @@ def get_modal_period(model) -> List[ModalPeriodResult]:
     return []
 
 
+def _without_mode_padding(model, raw):
+    """SAP 26.3 allocates all modes for restricted ModeShape queries.
+
+    Accept only the observed null/zero suffix after a complete selected range for
+    each reported case and element. Otherwise leave strict validation in charge.
+    """
+    if (not isinstance(raw, (tuple, list)) or len(raw) != 13 or native_return_code(raw) != 0
+            or not valid_columns(raw[0], *raw[1:-1]) or not raw[0] or raw[2][-1] is not None):
+        return raw
+    size = raw[0]
+    while size and raw[2][size - 1] is None:
+        if (any(col[size - 1] is not None for col in raw[1:5])
+                or any(not valid_numbers(col[size - 1]) or col[size - 1] != 0 for col in raw[5:12])):
+            return raw
+        size -= 1
+    if not size:
+        return raw
+
+    from .setup import get_mode_shape_range
+    start, end, all_modes = get_mode_shape_range(model)
+    if all_modes:
+        return raw
+    expected = end - start + 1
+    observed = {}
+    for i in range(size):
+        elm, case, tag, step = (col[i] for col in raw[2:6])
+        if (not valid_name(elm) or not valid_name(case) or tag != "Mode"
+                or not valid_numbers(step) or not start <= step <= end or step != int(step)):
+            return raw
+        observed.setdefault((case, elm), set()).add(step)
+    if size != len(observed) * expected or any(len(v) != expected for v in observed.values()):
+        return raw
+    return (size, *(column[:size] for column in raw[1:-1]), raw[-1])
+
+
 def get_mode_shape(
     model,
     name: str,
@@ -110,9 +145,10 @@ def get_mode_shape(
     ))
     
     from ._validation import result_count
+    result = _without_mode_padding(model, result)
     num = result_count(
         result, context="Results.ModeShape", array_indices=range(1, 12),
-        string_indices=(1, 2, 3, 4), step_type_index=4,
+        string_indices=(1, 2, 3, 4), step_type_index=4, joint_identity=True,
     )
     
     if num > 0:
@@ -130,7 +166,7 @@ def get_mode_shape(
         
         return [
             ModeShapeResult(
-                obj=obj[i],
+                obj=obj[i] or "",
                 elm=elm[i],
                 load_case=load_case[i],
                 step_type=step_type[i] or "",
