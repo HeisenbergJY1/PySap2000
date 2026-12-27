@@ -1,42 +1,4 @@
-include LICENSE
-include README.md
-include CHANGELOG.md
-include ENGINEERING_EVIDENCE.md
-include RELEASE.md
-include src/PySap2000/py.typed
-include pyproject.toml
-
-# Exclude non-package trees from sdist
-prune converters
-prune docs
-prune export_docs
-prune examples
-prune langchain_agent
-prune tools
-prune steel_design
-prune tests
-prune tests_pure
-prune tests_unit
-prune tests_live
-prune view
-prune web_agent
-prune dluba,api
-
-# Exclude dev-only files
-exclude test_pysap2000.py
-exclude .gitignore
-exclude CLAUDE.md
-exclude EXPERT_REVIEW.md
-exclude IMPROVEMENTS.md
-prune .claude
-prune .kiro
-prune .codex_*
-prune .pytest_cache
-prune __pycache__
-
-# Local archives and desktop review artifacts are never release content
-prune _archive
-prune .codex
-
-# Never ship interpreter caches, including entries retained in old build manifests.
+global-exclude *
+include LICENSE README.md pyproject.toml
+recursive-include src/PySap2000 *.py py.typed
 global-exclude *.pyc *.pyo

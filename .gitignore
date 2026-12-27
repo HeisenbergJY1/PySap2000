@@ -54,8 +54,6 @@ dist_installer/
 # Third-party API / reference docs (too large for git)
 dluba,api/
 docs/*
-!docs/EXAMPLES.md
-!docs/FAQ.md
 
 # Deprecated / not for release
 steel_design/
@@ -65,7 +63,6 @@ export_docs/
 view/
 converters/
 examples/*
-!examples/extract_wgz_frame_force_envelopes.py
 report_gui/
 
 
@@ -114,3 +111,11 @@ test_images/
 # Local project archives and dependency cache
 /_archive/
 /.uv-cache/
+
+# Local engineering notes and extended integration suite
+/AGENTS.md
+/RELEASE.md
+/ENGINEERING_EVIDENCE.md
+/tests_live/*
+!/tests_live/conftest.py
+!/tests_live/test_native_smoke.py

@@ -55,8 +55,11 @@ def _python_examples(document):
     return examples
 
 
-EXAMPLES = (_python_examples("README.md") + _python_examples("AGENTS.md")
-            + _python_examples("docs/EXAMPLES.md"))
+EXAMPLES = _python_examples("README.md") + _python_examples("tests_unit/fixtures/api_contracts.md")
+for document in ("AGENTS.md", "docs/EXAMPLES.md"):
+    if (ROOT / document).is_file():
+        covered = {case.source for case in EXAMPLES}
+        EXAMPLES.extend(case for case in _python_examples(document) if case.source not in covered)
 
 
 def _parse(example):

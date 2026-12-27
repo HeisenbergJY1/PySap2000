@@ -1,12 +1,76 @@
-# 示例代码库
+```python
+from PySap2000 import Application
+from PySap2000.global_parameters import Units, UnitSystem
 
-以下示例连接已经运行的 SAP2000。先打开并保存测试模型；设置明确单位后再
-创建或读取数据。创建示例使用未占用的名称，并假设 `W14X30` 截面已定义；
-荷载与结果示例假设节点、杆件及 `DEAD` 荷载模式/工况已存在。请在模型副本上试用。
+# Connect to running instance (default)
+with Application() as app:
+    model = app.model
+    Units.set_present_units(model, UnitSystem.KN_M_C)
+    # work with model
 
-## 1. 基础操作
+# Attach to a specific running SAP2000 process (optional).
+# with Application(process_id=1234) as app:
+#     model = app.model
 
-### 连接和创建简单模型
+# Start a new instance using automatic executable discovery.
+with Application(attach_to_instance=False) as app:
+    model = app.model
+    Units.set_present_units(model, UnitSystem.KN_M_C)
+    # work with model
+```
+
+```python
+from PySap2000.structure_core import Point, Frame
+
+# Create nodes
+app.create_object(Point(no=1, x=0, y=0, z=0))
+app.create_object(Point(no=2, x=10, y=0, z=0))
+
+# Create frame
+app.create_object(Frame(no=1, start_point=1, end_point=2, section="W14X30"))
+```
+
+```python
+from PySap2000.point import set_point_restraint
+from PySap2000.frame import set_frame_section
+
+# Fixed support
+set_point_restraint(app.model, "1", [True]*6)
+
+# Assign section
+set_frame_section(app.model, "1", "W14X30")
+```
+
+```python
+from PySap2000.loads import set_point_load_force
+
+# Global (Fx, Fy, Fz, Mx, My, Mz)
+set_point_load_force(
+    app.model, "2", "DEAD",
+    forces=(0.0, 0.0, -10.0, 0.0, 0.0, 0.0),
+)
+```
+
+```python
+# Save the model, then run analysis.
+app.save_model()
+app.calculate()
+
+# Or use analyze module
+from PySap2000.analyze import run_analysis
+run_analysis(app.model)
+```
+
+```python
+from PySap2000.results import PointResults, FrameResults, result_output_selection
+
+point_results = PointResults(app.model)
+disp = point_results.get_displacement("2", load_case="DEAD")
+
+frame_results = FrameResults(app.model)
+with result_output_selection(app.model, load_cases=["DEAD"]):
+    forces = frame_results.forces("1")
+```
 
 ```python
 from PySap2000 import Application
@@ -28,12 +92,6 @@ with Application() as app:
     print("模型创建成功！")
 ```
 
----
-
-## 2. 批量操作
-
-### 批量创建节点网格
-
 ```python
 from PySap2000 import Application
 from PySap2000.structure_core import Point
@@ -53,10 +111,6 @@ with Application() as app:
     print(f"创建成功 {result.created} 个节点")
 ```
 
----
-
-## 3. 添加支座和荷载
-
 ```python
 from PySap2000 import Application
 from PySap2000.point import set_point_restraint
@@ -73,10 +127,6 @@ with Application() as app:
 
     print("支座和荷载添加完成")
 ```
-
----
-
-## 4. 运行分析并获取结果
 
 ```python
 from PySap2000 import Application
@@ -100,10 +150,6 @@ with Application() as app:
         forces = frame_results.forces("1")
     print(f"杆件1轴力: P = {forces[0].p:.2f} kN")
 ```
-
----
-
-## 5. 错误处理最佳实践
 
 ```python
 from PySap2000 import Application
@@ -131,12 +177,6 @@ except ConnectionError as e:
 except Exception as e:
     print(f"未知错误：{e}")
 ```
-
----
-
-## 6. 对只读查询使用重试机制
-
-仅对可以安全重复的读取重试。写入或分析回执不明确时，先核对模型与已完成步骤。
 
 ```python
 from PySap2000 import Application

@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.1
+
+- Limit source archives to the SDK and required build and installation files. No runtime API changes.
+
 ## 3.2.0
 
 - Add typed case definitions for response spectrum and four time-history case types, plus a lightweight output-grid query. Preserve current display units and ordered excitations.

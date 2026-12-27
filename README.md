@@ -18,10 +18,10 @@ Install this checkout with Python 3.12:
 py -3.12 -m pip install .
 ```
 
-Install the locally verified 3.2.0 wheel from the directory containing the archive:
+Install from PyPI:
 
 ```bash
-py -3.12 -m pip install ./pysap2000-3.2.0-py3-none-any.whl
+py -3.12 -m pip install pysap2000==3.2.1
 ```
 
 Python 3.9 through 3.12 are supported. Python 3.12 is also the runtime used by
@@ -125,7 +125,6 @@ tests_pure/       Offline tests, including optional workstation examples
 tests_unit/       Offline contracts and regression tests
 tests_live/       Explicitly enabled, isolated SAP2000 tests
 tools/            Development and maintenance tools
-docs/             Documentation and local API reference material
 ```
 
 ## Quick start
@@ -282,7 +281,7 @@ Use `get_time_history_step(model, name)` for the grid alone. The definition
 describes the requested output grid. Check returned rows separately for saved
 times and verify analysis completion. Output modes 1, 2 and 3 mean envelopes,
 step by step and last step. Keep display units fixed during a read.
-See [engineering evidence](ENGINEERING_EVIDENCE.md) for scope restoration,
+See [engineering evidence](https://github.com/HeisenbergJY1/PySap2000/blob/v3.2.0/ENGINEERING_EVIDENCE.md) for scope restoration,
 generated points and the units of excitation scale factors.
 
 ## Result statistics and comparison
@@ -555,8 +554,7 @@ against a portable SAP2000 26 type-library snapshot, strict wrapper tests, and
 signature checks do not prove argument semantics or behavior in every version.
 
 `pytest tests_live --sap2000-live` explicitly starts a separate, hidden SAP2000
-instance and closes only that instance. It checks read-only mass queries across
-all 16 display systems, assigned names, geometry/load round trips, result
+instance and closes only that instance. It checks geometry/load round trips, result
 options, edits, shell results, and a cantilever with reaction equilibrium and
 analytical displacement checks. Temporary models use pytest's temporary
 directory. Without the flag, the live tests skip. Set `PYSAP2000_EXE` to choose
@@ -1036,9 +1034,4 @@ clear_preview()
 - Loads, analysis results, click picking, constraint springs/end releases and
   SpanCoreLink panels/synchronization are outside this foundation release.
 
-Offline checks run with `uv run pytest`. Isolated RhinoCommon tests use
-`pytest tests_live/test_rhino_runtime.py --rhino-live` with `rhinoinside` installed
-in the test environment (not a library dependency). Set `RHINO_SYSTEM_DIR` when
-Rhino is not in its default location. They create/dispose their own headless Rhino
-instance and documents; they do not edit the user's active document. SAP2000 scene
-direction tests use `pytest tests_live/test_rhino_scene_extraction.py --sap2000-live`.
+Offline checks run with `uv run pytest`.
