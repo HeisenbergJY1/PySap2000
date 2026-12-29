@@ -1,4 +1,4 @@
-"""Prismatic frame mass across all materials."""
+"""Prismatic and nonprismatic frame mass across all materials."""
 
 from dataclasses import dataclass, field
 from typing import Iterable, Optional, Union

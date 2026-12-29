@@ -134,7 +134,8 @@ class Frame(LoadedFields):
     # Optional attributes
     coordinate_system: str = "Global"
     comment: str = ""
-    
+    material_overwrite: Optional[str] = None  # Read only when requested from the assignment table.
+
     # Class metadata
     _object_type: ClassVar[str] = "FrameObj"
     
@@ -379,7 +380,8 @@ class Frame(LoadedFields):
 
     @classmethod
     @model_operation(read_only=True, calculations=('length',))
-    def get_all(cls, model, names: Optional[NameInput] = None, *, include_length: bool = True) -> List['Frame']:
+    def get_all(cls, model, names: Optional[NameInput] = None, *, include_length: bool = True,
+                include_material_overwrite: bool = False) -> List['Frame']:
         """
         Fetch all frames using the Database Tables API.
 
@@ -390,6 +392,7 @@ class Frame(LoadedFields):
             model: `SapModel` object
             names: Optional frame name list; `None` fetches all frames
             include_length: False skips the joint-coordinate table and length calculation.
+            include_material_overwrite: Read MatProp with AnalSect in the same projection.
             
         Returns:
             List of `Frame` objects
@@ -407,13 +410,19 @@ class Frame(LoadedFields):
             return []
         with DatabaseTables.read_scope(model):
             links = object_rows(model, "Connectivity - Frame", "Frame", ("JointI", "JointJ"), target)
-            sections = object_rows(model, "Frame Section Assignments", "Frame", ("AnalSect",), target, optional=("AutoSelect",))
+            fields = ("AnalSect", "MatProp") if include_material_overwrite else ("AnalSect",)
+            sections = object_rows(model, "Frame Section Assignments", "Frame", fields, target, optional=("AutoSelect",))
+            if include_material_overwrite:
+                from PySap2000.statistics.frame_quantity import material_overwrite
             frames = []
             for name, row in links.items():
                 assignment = sections[name]
                 frame = cls(no=name, start_point=row["JointI"], end_point=row["JointJ"],
                             section=assignment["AnalSect"], s_auto=assignment.get("AutoSelect") or "")
                 frame._mark_loaded("start_point", "end_point", "section")
+                if include_material_overwrite:
+                    frame.material_overwrite = material_overwrite(assignment["MatProp"])
+                    frame._mark_loaded("material_overwrite")
                 if "AutoSelect" in assignment:
                     frame._mark_loaded("s_auto")
                 frames.append(frame)

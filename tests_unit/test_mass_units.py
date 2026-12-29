@@ -39,7 +39,10 @@ def quantity_model(unit, rho=7850.0):
     tables = {}
     for kind, field in [("Frame", "AnalSect"), ("Cable", "CableSect")]:
         tables["Connectivity - " + kind] = ([kind, "Length"], ["1", str(10 / length)])
-        tables[kind + " Section Assignments"] = ([kind, field, "MatProp"], ["1", "S1", "Default"])
+        tables[kind + " Section Assignments"] = (
+            [kind, field, "MatProp"],
+            ["1", "S1", "Default"],
+        )
 
     def table(key, *args):
         fields, values = tables[key]
@@ -50,14 +53,18 @@ def quantity_model(unit, rho=7850.0):
         SetPresentUnits=Mock(return_value=0),
         PropFrame=SimpleNamespace(
             GetTypeOAPI=Mock(return_value=(8, 0)),
-            GetRectangle=Mock(return_value=("", "Steel", 0.2 / length, 0.1 / length, 0, "", "", 0)),
+            GetRectangle=Mock(
+                return_value=("", "Steel", 0.2 / length, 0.1 / length, 0, "", "", 0)
+            ),
             GetSectProps=Mock(return_value=(area,) + (0.0,) * 11 + (0,)),
         ),
         PropMaterial=SimpleNamespace(
             GetTypeOAPI=Mock(return_value=(1, 0, 0)),
             GetWeightAndMass=Mock(return_value=(123.0, density, 0)),
         ),
-        PropCable=SimpleNamespace(GetProp=Mock(return_value=("Steel", area, 0, "", "", 0))),
+        PropCable=SimpleNamespace(
+            GetProp=Mock(return_value=("Steel", area, 0, "", "", 0))
+        ),
         FrameObj=SimpleNamespace(GetNameList=lambda *a: (1, ["1"], 0)),
         CableObj=SimpleNamespace(GetNameList=lambda *a: (1, ["1"], 0)),
         DatabaseTables=SimpleNamespace(
@@ -127,7 +134,10 @@ def test_zero_is_not_missing_and_truncated_area_is_not_retried():
 def test_invalid_density_is_not_a_zero_mass(density):
     model = quantity_model(UnitSystem.KN_MM_C)
     model.PropMaterial.GetWeightAndMass.return_value = (12.0, density, 0)
-    for read in (lambda: FrameSection.get_by_name(model, "S1"), lambda: Frame.calculate_weights_batch(model)):
+    for read in (
+        lambda: FrameSection.get_by_name(model, "S1"),
+        lambda: Frame.calculate_weights_batch(model),
+    ):
         with pytest.raises(COMError) as error:
             read()
         assert error.value.details["operation"] == "PropMaterial.GetWeightAndMass"
@@ -138,7 +148,9 @@ def test_invalid_density_is_not_a_zero_mass(density):
 def test_section_designer_rejects_truncated_shape_arrays():
     model = quantity_model(UnitSystem.N_M_C)
     model.PropFrame.GetTypeOAPI.return_value = (13, 0)
-    model.PropFrame.GetSDSection = Mock(return_value=("Steel", 2, ["only_one"], [1, 2], 0, 0, "", "", 0))
+    model.PropFrame.GetSDSection = Mock(
+        return_value=("Steel", 2, ["only_one"], [1, 2], 0, 0, "", "", 0)
+    )
     with pytest.raises(COMError) as error:
         FrameSection.get_basic(model, "SD")
     assert error.value.details["operation"] == "PropFrame.GetSDSection"
@@ -155,7 +167,9 @@ def test_cable_material_override_takes_precedence_over_section_default():
         return version, fields, count, values, code
 
     model.DatabaseTables.GetTableForDisplayArray = override
-    assert CableUsage.calculate(model, group_by="material").by_material == {"Override": pytest.approx(1570.0)}
+    assert CableUsage.calculate(model, group_by="material").by_material == {
+        "Override": pytest.approx(1570.0)
+    }
     model.PropMaterial.GetWeightAndMass.assert_called_once_with("Override")
 
 
@@ -211,3 +225,87 @@ def test_box_creation_and_read_use_requested_radius_not_flange_thickness():
     prop.GetTypeOAPI.return_value = (6, 0)
     prop.GetTube_1 = Mock(return_value=("", *prop.SetTube_1.call_args.args[1:], 0))
     assert FrameSection.get_basic(model, "BOX").fillet_radius == pytest.approx(0.024)
+
+
+@pytest.mark.parametrize("unit", list(UnitSystem), ids=lambda unit: unit.name)
+def test_nonprismatic_member_with_overwrite_in_all_units(unit):
+    from PySap2000.statistics import MaterialUsage
+
+    model = quantity_model(unit)
+    force, step = SCALES[int(unit) - 1]
+    table = model.DatabaseTables.GetTableForDisplayArray
+
+    def assignments(key, *args):
+        version, fields, count, values, code = table(key, *args)
+        if key == "Frame Section Assignments":
+            values = ["1", "S1", "Other"]
+        return version, fields, count, values, code
+
+    model.DatabaseTables.GetTableForDisplayArray = assignments
+    model.PropFrame.GetTypeOAPI.side_effect = lambda n: (14 if n == "S1" else 8, 0)
+    model.PropFrame.GetNonPrismatic = Mock(
+        return_value=(
+            2,
+            ["A", "B"],
+            ["B", "C"],
+            [4 / step, 1.0],
+            [2, 1],
+            [2, 3],
+            [1, 2],
+            0,
+            "",
+            "",
+            0,
+        )
+    )
+    model.PropFrame.GetSectProps.side_effect = lambda n: (
+        {"A": 0.04, "B": 0.03, "C": 0.01}[n] / step**2,
+        *([0.0] * 11),
+        0,
+    )
+    model.FrameObj.GetSectionNonPrismatic = Mock(return_value=("S1", 0.0, 0.0, 0))
+    model.FrameObj.GetEndLengthOffset = Mock(return_value=(False, 0.0, 0.0, 0.0, 0))
+    model.PropMaterial.GetWeightAndMass.return_value = (0.0, 8000 * step**4 / force, 0)
+    assert SteelUsage.calculate(model, group_by="material").by_material == {
+        "Other": pytest.approx(2080.0)
+    }
+    model.PropMaterial.GetWeightAndMass.assert_called_once_with("Other")
+    assert Frame.calculate_weights_batch(model)["1"] == pytest.approx(2080.0)
+    assert MaterialUsage.calculate(model).volume_m3 == pytest.approx(0.26)
+    model.PropFrame.GetRectangle.assert_not_called()
+    model.SetPresentUnits.assert_not_called()
+
+
+def test_partial_taper_offsets_rescaled_absolute_and_mixed_material():
+    from PySap2000.global_parameters import UnitConversion
+    from PySap2000.statistics import (
+        FrameSegment,
+        FrameSpan,
+        effective_frame_material,
+        frame_quantity,
+    )
+
+    scale = UnitConversion.from_units(UnitSystem.N_M_C)
+
+    def mass(length, segments, span=None):
+        return frame_quantity(
+            "F", scale, length, 1000.0, segments=segments, span=span or FrameSpan()
+        ).mass_kg
+
+    taper = FrameSegment(0.01, 0.03, 1.0, True)
+    fixed = FrameSegment(0.04, 0.04, 3.0, False)
+    assert mass(2.0, [taper], FrameSpan(8.0, 0.25)) == pytest.approx(35.0)
+    assert mass(5.0, [taper], FrameSpan(0.0, 0.0, 1.0, 2.0)) == pytest.approx(110.0)
+    assert mass(4.0, [fixed, taper, fixed]) == pytest.approx(160.0)
+    assert mass(
+        9.0, [fixed, taper, FrameSegment(0.03, 0.03, 2.0, True)]
+    ) == pytest.approx(280.0)
+    assert effective_frame_material("Default", ["A", "B"]) is None
+    assert effective_frame_material("Other", ["A", "B"]) == "Other"
+    for args in [
+        (2.0, [taper], FrameSpan(4.0, 0.75)),
+        (4.0, [fixed]),
+        (1.0, [FrameSegment(0.01, 0.02, 0.0, True)]),
+    ]:
+        with pytest.raises(COMError):
+            mass(*args)

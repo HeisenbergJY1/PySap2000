@@ -1,4 +1,4 @@
-"""Volume and mass of prismatic frames classified by assigned material type."""
+"""Volume and mass of prismatic and nonprismatic frames classified by assigned material type."""
 
 from dataclasses import dataclass, field
 from typing import ClassVar, Optional, Type, TypeVar
@@ -30,8 +30,7 @@ class MaterialUsage(MaterialQuantity):
     """Frame totals and subtotals by SAP2000 material type.
 
     The assignment override takes precedence over the section's material.
-    Each frame contributes its full section area times its table length to
-    one effective material. Composite constituents are not separated.
+    Gross area is integrated over the frame for one effective material. Composite constituents are not separated.
     """
 
     by_type: dict[MaterialType, MaterialQuantity] = field(default_factory=dict)

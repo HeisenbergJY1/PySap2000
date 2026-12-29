@@ -15,10 +15,10 @@ Usage:
         frames = Frame.get_all(app.model, include_length=False)
 
 Author: JIANGYAO-AISA
-Version: 3.2.1
+Version: 3.2.2
 """
 
-__version__ = "3.2.1"
+__version__ = "3.2.2"
 __author__ = "JIANGYAO-AISA"
 
 # Core class

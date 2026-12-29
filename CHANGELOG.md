@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.2
+
+- Integrate nonprismatic frame mass and volume over assigned spans, with material overwrites taking precedence. Share the calculation between material statistics, frame weights and drawing data.
+- Add optional bulk MatProp projection to Frame.get_all.
+
 ## 3.2.1
 
 - Limit source archives to the SDK and required build and installation files. No runtime API changes.

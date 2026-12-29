@@ -668,7 +668,16 @@ paths read the current units and convert in Python with `UnitConversion` for all
 16 `UnitSystem` values. They never call `SetPresentUnits`, even temporarily.
 Keep display units fixed during the read. Uncalculated mass is `None`, **not**
 `0.0`; test with `is None`. A nonprismatic section has no single kg/m value;
-frame mass calculations reject it rather than assuming a uniform area.
+frame quantities integrate the linear section area along each occupied segment.
+The reference span uses fixed lengths first, scales overlong fixed segments,
+and distributes the remaining length by relative weights. Longitudinal offsets
+use the corresponding end areas. A frame material overwrite governs every
+segment and the material type filter. Unresolved mixed materials without a
+member overwrite, nested sections and incomplete definitions raise an error.
+`Frame.get_all(model, include_material_overwrite=True)` also returns the optional
+`material_overwrite` on each frame in the same assignment-table read.
+Use `PySap2000.statistics.frame_quantity` with native lengths, areas and mass
+density plus a matching UnitConversion to reuse the kernel with API coordinates.
 
 ```python
 from PySap2000.section import FrameSection
